@@ -202,7 +202,7 @@
   // pins, helper classes and an email column. Kept in the canvas, the next
   // export adds them again, so each round trip grew the email. They are taken
   // out here and the next export writes them fresh.
-  var OWN_CLASS = /^(?:nl-ow\d+|nl-pct|nl-full|nl-vbg|nl-fx)$/;
+  var OWN_CLASS = /^(?:nl-ow\d+|nl-pct|nl-full|nl-vbg|nl-fx|nl-pos\d+(?:-(?:lock|cell|top|g\d+))?)$/;
   var BOX_OPEN = /^\[if mso\]><table role="presentation" align="center" width="\d+"[^>]*><tr><td width="\d+"[^>]*><!\[endif\]$/i;
   var BOX_CLOSE = /^\[if mso\]><\/td><\/tr><\/table><!\[endif\]$/i;
   var VML_OPEN = /^\[if gte mso 9\]><table role="presentation" align="center"[^>]*><tr><td[^>]*><v:rect\b[\s\S]*<v:textbox\b[^>]*><!\[endif\]$/i;
@@ -226,6 +226,7 @@
   // The width rules and the VML behavior rule are written by every export.
   function dropOwnCss(css) {
     return String(css || '')
+      .replace(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*\s*\}/g, function (block) { return /\.nl-pos\d/.test(block) ? '' : block; })
       .replace(/\.nl-(?:ow\d+|vbg)\s*\{[^}]*\}/g, '')
       .replace(/[^{}]*\.nl-fixed-[\w-]+[^{}]*\{[^}]*\}/g, '')
       .replace(/[vo]\\:\*\s*\{[^}]*\}/g, '')
@@ -2554,16 +2555,86 @@
         if (color) target.setAttribute('bgcolor', color);
       }
     }
+    var phone = positionCss(root);
     removeEmptyButtonShells(root);
     fixSpacerCells(root);
     outlookButtons(root);
     outlookText(root);
     tidyAttributes(root);
     var out = stripLeakedClosers(root.innerHTML);
+    if (phone) out = phone + out;
     if (wholeShapes) {
       out = '<!--[if mso]><style type="text/css">.nl-vbg{background:transparent !important;background-color:transparent !important;}</style><![endif]-->' + out;
     }
     return out;
+  }
+
+  // Content over a picture: a one-column section with a background picture,
+  // a horizontal spacer beside its column and, often, spacers at the top of the
+  // column (Settings > Content position writes the same parts as building it by
+  // hand). On a phone the section narrows but pixel gaps do not, so the copy
+  // would be squeezed into a sliver and slide off its spot on the picture.
+  // Under 620px these rules scale the hero like a picture: the gaps become
+  // percents, the top offset becomes padding in percent of the width, and the
+  // first gap carries the height as padding too, so the section keeps the
+  // picture's proportions. Text keeps its size. A fixed-width email keeps its
+  // desktop layout and gets none of this; Outlook never reads media queries.
+  function positionCss(root) {
+    if (root.querySelector('table.nl-fixed-600')) return '';
+    var rules = [];
+    var count = 0;
+    Array.prototype.forEach.call(root.querySelectorAll('table[data-nl="section"]'), function (table) {
+      if (!hasBackgroundImage(table) || !table.rows.length) return;
+      var cells = Array.prototype.slice.call(table.rows[0].cells);
+      var gaps = cells.filter(function (cell) { return cell.getAttribute('data-nl') === 'hspacer'; });
+      var content = cells.filter(function (cell) { return cell.getAttribute('data-nl') !== 'hspacer'; });
+      if (content.length !== 1 || !gaps.length) return;
+      var total = Math.min(EMAIL_WIDTH, elementWidth(table));
+      var height = boxHeight(table);
+      if (!height || !total) return;
+      var widths = gaps.map(function (gap) {
+        var style = styleMap(gap.getAttribute('style'));
+        var px = pxLength(style.width) || digitLength(gap.getAttribute('width'));
+        var pct = percentRatio(style.width) || percentRatio(gap.getAttribute('width'));
+        return px || Math.round(pct * total);
+      });
+      if (widths.some(function (w) { return !(w > 0); })) return;
+      var key = 'nl-pos' + (++count);
+      var pct = function (n) { return (Math.round(n / total * 10000) / 100) + '%'; };
+      addOwnClass(table, key);
+      rules.push('table.' + key + '{height:auto !important;}');
+      var lockCell = table.parentElement;
+      var lockTable = lockCell && lockCell.closest ? lockCell.parentElement.closest('table') : null;
+      if (lockCell && lockCell.tagName === 'TD' && isHeightLock(lockTable)) {
+        addOwnClass(lockTable, key + '-lock');
+        addOwnClass(lockCell, key + '-lock');
+        rules.push('table.' + key + '-lock,td.' + key + '-lock{height:auto !important;}');
+      }
+      gaps.forEach(function (gap, i) {
+        var name = key + '-g' + (i + 1);
+        addOwnClass(gap, name);
+        rules.push('td.' + name + '{width:' + pct(widths[i]) + ' !important;' + (i === 0 ? 'height:auto !important;padding-top:' + pct(height) + ' !important;' : '') + '}');
+      });
+      var cell = content[0];
+      var top = 0;
+      for (var node = cell.firstElementChild; node && node.getAttribute('data-ez') === 'spacer'; node = node.nextElementSibling) {
+        var spacerCell = node.querySelector('td');
+        top += digitLength(spacerCell && spacerCell.getAttribute('height')) || boxHeight(spacerCell);
+        addOwnClass(node, key + '-top');
+      }
+      if (top) {
+        var own = boxSides(paddingValue(styleMap(cell.getAttribute('style'))));
+        addOwnClass(cell, key + '-cell');
+        rules.push('table.' + key + '-top{display:none !important;}');
+        rules.push('td.' + key + '-cell{padding-top:' + pct(top + sidePx(own.top)) + ' !important;}');
+      }
+    });
+    if (!rules.length) return '';
+    return '<style type="text/css">@media only screen and (max-width:620px){' + rules.join('') + '}</style>';
+  }
+
+  function addOwnClass(el, name) {
+    el.setAttribute('class', ((el.getAttribute('class') || '') + ' ' + name).trim().replace(/\s+/g, ' '));
   }
 
   // A conditional comment that was closed twice leaves --> between tags.
@@ -3200,6 +3271,10 @@
     resolved = resolved.replace(/<xml\b[\s\S]*?<\/xml>/gi, '');
     resolved = resolved.replace(/<style\b[^>]*>[^<]*behavior:\s*url\(#default#VML\)[^<]*<\/style>/gi, '');
     resolved = resolved.replace(/<script\b[\s\S]*?<\/script>/gi, '');
+    // Word reads no media queries; the narrow preview pane must not apply phone rules.
+    resolved = resolved.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, function (tag) {
+      return tag.replace(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*\s*\}/g, '');
+    });
     resolved = paintVml(resolved);
     var parsed = new DOMParser().parseFromString(resolved, 'text/html');
     applyWordChrome(parsed);

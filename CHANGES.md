@@ -1,3 +1,29 @@
+# Content over a picture (1 Dec 2026)
+
+- **Settings > Content position:** this is new for any 1 Section, including the new block. Select the section or its column to see it:
+  - **Quick position:** a 3x3 grid that moves the column to a corner, an edge or the center, 24px in from the edges.
+  - **Left, Top and Width:** pixels from the section's top-left corner.
+  - **Fit height to picture:** sets the section height from the background picture's proportions (600 x 811 gives 811px), including `height=` for Outlook.
+  - Under the hood it writes the same parts people stack by hand: a horizontal spacer on the left (and one on the right for the width) and one spacer at the top of the column. Several spacers at the top read as one Top value, so heroes built by hand show their numbers here and keep working.
+- **Canvas handles:** with the section or its column selected, a dashed box shows the column.
+  - Drag the round handle at its top-left corner to move it; Shift snaps to 10px.
+  - Drag the right-edge handle to change the width.
+  - Each drag is one undo step.
+- **New block "Content over picture" (Email group):** a section with a picture background, a column 300px in and 460px down, and a headline, text and button. Setting its background image fits the height to the picture.
+- **Phones (Fixed 600px off):** a section with a background picture, a horizontal spacer and one column now scales like a picture under 620px:
+  - the gaps become percents (296px → 49.33%);
+  - the height is carried as padding in percent of the width (811/600 → 135.17%);
+  - the top spacers turn into padding (489/600 → 81.5%).
+  - The copy stays on its spot of the picture; text keeps its size. A hand-built hero gets this too.
+- **Phones (Fixed 600px on):** no phone rules; the blocks keep their desktop pixels.
+- **Old Outlook:** the same VML picture, and the explicit column widths from the horizontal spacer fix. The Old Outlook preview now ignores media queries, like Word.
+- **Paste HTML:** the phone rules and their classes are removed and written again on the next export, so round trips do not grow.
+- **Other:**
+  - One spacer can be up to 1200px tall (it was 400px, so an 811px picture needed two or three).
+  - The top spacer of a positioned column has no editor stripes, so the picture shows.
+  - The Fixed 600px switch in Edit > Dimension no longer overlaps its note, and its labels describe the new behavior.
+- Tests: `t_content_over_picture` (32 checks), using the stand-in poster `test/fixtures/poster_600x811.png`. Full suite 531/531.
+
 # Old Outlook horizontal spacer, fixed 600px reworked (1 Dec 2026)
 
 - **Horizontal spacer in Old Outlook:** the content cell next to a spacer had no width, so every Outlook-only box and text table inside it was sized for the whole 600px email. The row came out wider than 600, Word squeezed the spacer column away, and the content ended up flush left. Now the cells beside a spacer get the width that is actually left (600 - 296 = 304px) as a `width` attribute and an Outlook-only `.nl-owN` rule, the spacer gets `mso-width-alt`, and the boxes and text tables inside follow that width. Other clients get `width:auto` for that cell, so they lay it out as before. Paste HTML takes all of it back off.

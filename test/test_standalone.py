@@ -1602,6 +1602,143 @@ def t_hspacer_outlook(b, url):
   check('hspacer Outlook: no console or page errors', not a.errors, a.errors)
   a.ctx.close()
 
+def sfmc_wrap(body):
+  tpl = open(os.path.join(ROOT, 'templates', 'sfmc-template.html'), encoding='utf-8').read()
+  slot = re.search(r'<div data-type="slot" data-key="bodycontent"[^>]*></div>', tpl).group(0)
+  return tpl.replace(slot, '<table cellpadding="0" cellspacing="0" width="100%" role="presentation" style="min-width: 100%;" class="stylingblock-content-wrapper"><tr><td class="stylingblock-content-wrapper camarker-inner">' + body + '</td></tr></table>')
+
+def t_content_over_picture(b, base):
+  """Settings > Content position, the canvas handles and the Content over picture block."""
+  poster = base.rsplit('/', 1)[0] + '/test/fixtures/poster_600x811.png'
+  a = App(b, base, h=1000); a.clear(); a.ev("()=>EzApp._.forget && EzApp._.forget()")
+  SEC = "EzApp.frame().contentDocument.querySelector('table[data-nl=section]')"
+  ROW = """()=>{const t=document.querySelector('table[data-nl=section]'); const c=[...t.rows[0].cells].find(x=>x.getAttribute('data-nl')!=='hspacer');
+    const tops=[]; for(let n=c.firstElementChild; n && n.getAttribute('data-ez')==='spacer'; n=n.nextElementSibling) tops.push(+n.querySelector('td').getAttribute('height'));
+    return {cells:[...t.rows[0].cells].map(x=>x.getAttribute('data-nl')==='hspacer'?'gap'+x.getAttribute('width'):'cell'), tops:tops, h:t.style.height, attr:t.getAttribute('height'), pos:t.getAttribute('data-nl-pos')}}"""
+  check('Blocks: "Content over picture" is in the catalog', a.ev("()=>EzBlocks.list().some(x=>x.id==='email-hero-over' && x.label==='Content over picture')"))
+  a.palette_click('email-hero-over')
+  r = a.fev(ROW)
+  check('Content over picture: a section with a 300px gap, the column, a 24px gap and a 460px top offset', r['cells'] == ['gap300', 'cell', 'gap24'] and r['tops'] == [460] and r['pos'] == '1' and r['h'] == '800px', r)
+  a.ev("()=>EzApp.select(" + SEC + ")"); a.wait(150)
+  check('its badge and breadcrumb read "Content over picture"', a.fev("()=>document.getElementById('ez-badge').textContent") == 'Content over picture')
+  a.tab('config')
+  labels = a.labels('config')
+  check('Settings shows Content position: Quick position, Left, Top, Width', all(x in labels for x in ('Quick position', 'Left', 'Top')) and labels.count('Width') == 2 and a.field('config', 'pos-left').input_value() == '300' and a.field('config', 'pos-top').input_value() == '460' and a.field('config', 'pos-width').input_value() == '276', labels)
+  a.tab('edit'); a.set_field('edit', 'bg-image', poster)
+  a.pg.wait_for_function("()=>EzApp.frame().contentDocument.querySelector('table[data-nl=section]').style.height==='811px'", timeout=5000)
+  r = a.fev(ROW)
+  check('setting the background picture fits the section to it: 600 x 811 gives 811px (and height="811" for Outlook)', r['h'] == '811px' and r['attr'] == '811', r)
+  a.tab('config')
+  a.set_field('config', 'pos-left', '296'); a.set_field('config', 'pos-top', '489'); a.set_field('config', 'pos-width', '304')
+  r = a.fev(ROW)
+  check('Left 296, Top 489, Width 304: one 296px gap, no right gap, one 489px spacer on top', r['cells'] == ['gap296', 'cell'] and r['tops'] == [489], r)
+  cell_box = a.fev("()=>{const t=document.querySelector('table[data-nl=section]'); const c=[...t.rows[0].cells].find(x=>x.getAttribute('data-nl')!=='hspacer'); const s=t.getBoundingClientRect(), r=c.getBoundingClientRect(); return [Math.round(r.left-s.left), Math.round(r.width)]}")
+  check('the canvas shows the column at 296px from the left, 304px wide (cell padding aside)', abs(cell_box[0] - 297) <= 2 and abs(cell_box[1] - 303) <= 2, cell_box)
+  # fill the copy like the NestCrea hero (colors as the user has them)
+  a.fev("""()=>{const c=[...document.querySelectorAll('table[data-nl=section] td[data-ez=cell]')][0]; const h=c.querySelector('h2'); h.textContent='Súmate a NestCrea'; h.style.color='#1c368a'; h.style.fontSize='21px'; h.setAttribute('data-probe','copy');
+    const p=c.querySelector('p'); p.textContent='Crea, comparte y gana con tus recetas favoritas.'; p.style.color='#1c368a'; p.style.fontSize='15px';
+    const l=c.querySelector('a'); l.textContent='Regístrate Aquí →'; [l, l.parentElement].forEach(e=>{e.style.backgroundColor='#1c368a'; e.style.borderRadius='25px'}); l.parentElement.setAttribute('bgcolor','#1c368a');}""")
+  # quick position
+  depth = a.ev("()=>EzApp._.history ? EzApp._.history().undo : 0")
+  a.ev("()=>EzApp.select(" + SEC + ")"); a.tab('config')
+  a.pg.locator('#ez-panel-config [data-anchor="2-2"]').click(); a.wait(200)
+  r = a.fev(ROW)
+  check('Quick position bottom right: 24px in from the right (272px gap + 304px column) and from the bottom', r['cells'] == ['gap272', 'cell', 'gap24'] and len(r['tops']) == 1 and 300 < r['tops'][0] < 700, r)
+  bottom = a.fev("()=>{const t=document.querySelector('table[data-nl=section]'); const c=[...t.rows[0].cells].find(x=>x.getAttribute('data-nl')!=='hspacer'); const s=t.getBoundingClientRect(); const last=c.lastElementChild.getBoundingClientRect(); return Math.round(s.bottom-last.bottom)}")
+  check('bottom right leaves the button about 24px above the bottom edge, section still 811px', abs(bottom - 24) <= 6 and a.fev(ROW)['h'] == '811px', bottom)
+  a.ev("()=>EzApp.undo()"); a.wait(150)
+  check('undo puts the column back in one step', a.fev(ROW)['cells'] == ['gap296', 'cell'] and a.fev(ROW)['tops'] == [489], a.fev(ROW))
+  # canvas handles
+  a.ev("()=>EzApp.select(" + SEC + ")"); a.wait(200)
+  hb = a.frame.locator('#ez-h-pos')
+  check('canvas: the move handle sits on the column\'s top-left corner', hb.is_visible() and a.fev("()=>!!document.getElementById('ez-pos-box') && document.getElementById('ez-pos-box').style.display==='block'"))
+  fb = a.pg.locator('#ez-frame').bounding_box(); bb = hb.bounding_box()
+  sx, sy = bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2
+  a.pg.mouse.move(sx, sy); a.pg.mouse.down()
+  for i in range(1, 9): a.pg.mouse.move(sx - 20 * i / 8, sy + 30 * i / 8); a.wait(20)
+  a.pg.mouse.up(); a.wait(250)
+  r = a.fev(ROW)
+  check('dragging the move handle 20px left and 30px down: Left 276, Top 519', r['cells'][0] == 'gap276' and r['tops'] == [519], r)
+  a.ev("()=>EzApp.undo()"); a.wait(150)
+  check('the drag is one undo step', a.fev(ROW)['cells'][0] == 'gap296' and a.fev(ROW)['tops'] == [489], a.fev(ROW))
+  a.ev("()=>EzApp.select(" + SEC + ")"); a.wait(200)
+  wb = a.frame.locator('#ez-h-posw').bounding_box()
+  sx, sy = wb['x'] + wb['width'] / 2, wb['y'] + wb['height'] / 2
+  a.pg.mouse.move(sx, sy); a.pg.mouse.down()
+  for i in range(1, 9): a.pg.mouse.move(sx - 40 * i / 8, sy); a.wait(20)
+  a.pg.mouse.up(); a.wait(250)
+  check('dragging the right-edge handle 40px left: width 264, a 40px gap on the right', a.fev(ROW)['cells'] == ['gap296', 'cell', 'gap40'], a.fev(ROW))
+  a.ev("()=>EzApp.undo()"); a.wait(150)
+  a.ev("()=>EzApp.select(" + SEC + ")"); a.tab('config'); a.wait(250)
+  a.pg.screenshot(path=os.path.join(SHOTS, 'hero_over_editor.png'))
+  a.ev("()=>EzApp.select(null)"); a.wait(100)
+  # export
+  h = a.export()
+  body = a.ev("()=>NewsletterHtmlIO.exportBody(EzApp.editor)")
+  sec = h[h.find('data-nl="section"'):]
+  cell = re.search(r'<td[^>]*data-ez="cell"[^>]*>', sec).group(0)
+  check('export: the column gets width="304" for Word and the gap mso-width-alt (the hspacer fix)', 'width="304"' in cell and 'mso-width-alt:4440' in sec.replace(' ', ''), cell)
+  check('export: Outlook gets a 600 x 811 VML picture behind the section', re.search(r'<v:rect[^>]*style="width:600px;height:811px', h) is not None and 'poster_600x811.png' in h)
+  css = re.search(r'@media only screen and \(max-width:620px\) \{[\s\S]*?\n\s*\}\n\s*</style>', h)
+  cssx = css.group(0).replace(' ', '').replace('\n', '') if css else ''
+  check('export: phone rules scale the hero (gap 49.33%, height 135.17% of the width, top offset 81.5%)', 'width:49.33%!important' in cssx and 'padding-top:135.17%!important' in cssx and 'padding-top:81.5%!important' in cssx and 'display:none!important' in cssx, cssx[:500])
+  check('export keeps data-nl-pos so Paste HTML knows the section', 'data-nl-pos="1"' in h)
+  def measure(page, w):
+    ctx = b.new_context(viewport={'width': w, 'height': 900}); pg = ctx.new_page(); pg.set_content(page); pg.wait_for_timeout(500)
+    r = pg.evaluate("""()=>{const s=document.querySelector('table[data-nl=section]').getBoundingClientRect(); const c=document.querySelector('[data-probe=copy]').getBoundingClientRect();
+      return {w:Math.round(s.width), h:Math.round(s.height), left:Math.round(c.left-s.left), top:Math.round(c.top-s.top), cw:Math.round(c.width), scroll:document.documentElement.scrollWidth}}""")
+    return ctx, pg, r
+  ctx, pg, r = measure(h, 600)
+  pg.screenshot(path=os.path.join(SHOTS, 'hero_over_600.png'), full_page=True); ctx.close()
+  check('600px: the copy sits on its spot (about 298px in, below the 489px offset), section 811px tall', abs(r['left'] - 298) <= 3 and r['top'] >= 489 and abs(r['h'] - 811) <= 2, r)
+  ctx, pg, r = measure(sfmc_wrap(body), 375)
+  pg.screenshot(path=os.path.join(SHOTS, 'hero_over_sfmc_375.png'), full_page=True); ctx.close()
+  check('SFMC at 375px: the hero scales like a picture (507px tall, copy at 62.5% of its desktop spot)', abs(r['h'] - 507) <= 4 and abs(r['left'] - 186) <= 5 and abs(r['top'] - 0.625 * 489) <= 12 and r['cw'] > 150 and r['scroll'] <= 375, r)
+  # fixed layout: no phone rules, the desktop layout stays
+  a.ev("()=>EzApp._.fixedWidth(true)")
+  hf = a.export(); bf = a.ev("()=>NewsletterHtmlIO.exportBody(EzApp.editor)")
+  check('Fixed 600px on: no phone scaling rules (the blocks keep their pixels)', '@media' not in hf and 'nl-pos1' not in hf and 'min-width:600px' in hf.replace(' ', ''))
+  ctx, pg, r = measure(sfmc_wrap(bf), 375); ctx.close()
+  check('Fixed 600px on, SFMC at 375px: the copy keeps its desktop spot (298px in, 811px section)', abs(r['left'] - 298) <= 3 and abs(r['h'] - 811) <= 2, r)
+  a.ev("()=>EzApp._.fixedWidth(false)")
+  # round trips
+  for n in range(2):
+    a.ev("(x)=>NewsletterHtmlIO.importHtml(EzApp.editor, x, {force:true})", h); a.wait(200)
+    again = a.export()
+    check('Paste Copy HTML round trip %d: export unchanged, no phone classes or rules left in the editor' % (n + 1), again == h and a.fev("()=>!document.querySelector('[class*=nl-pos]')") and '@media' not in a.ev("()=>EzApp.editor.getCss()") and a.fev(ROW)['cells'] == ['gap296', 'cell'], '' if again == h else again[:300])
+  a.ev("(x)=>NewsletterHtmlIO.importHtml(EzApp.editor, x, {force:true})", body); a.wait(200)
+  check('Paste Copy body round trip: body unchanged', a.ev("()=>NewsletterHtmlIO.exportBody(EzApp.editor)") == body)
+  # Old Outlook preview
+  a.ev("()=>EzApp.select(null)"); a.pg.locator('#nl-outlook').click(); a.wait(1500)
+  ol = a.pg.evaluate("""()=>{const d=document.getElementById('nl-outlook-frame').contentDocument; const s=d.querySelector('table[data-nl=section]').getBoundingClientRect(); const g=d.querySelector('[data-nl=hspacer]').getBoundingClientRect();
+    const t=[...d.querySelectorAll('font')].find(f=>/Súmate/.test(f.textContent)).getBoundingClientRect(); return {after: t.left >= g.right - 1, low: (t.top - s.top) / s.height, inside: t.right <= s.right + 1}}""")
+  check('Old Outlook preview: the copy starts right of the gap, below the top offset, inside the section', ol['after'] and ol['inside'] and 0.58 <= ol['low'] <= 0.66, ol)
+  a.pg.screenshot(path=os.path.join(SHOTS, 'hero_over_outlook.png'))
+  a.pg.locator('#nl-outlook').click(); a.wait(200)
+  # a hero built by hand (spacers 400 + 89 and a 296px horizontal spacer) reads back and keeps its parts
+  spacer = lambda n: ('<table data-ez="spacer" role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;margin:0;border-collapse:collapse;"><tr height="{n}"><td height="{n}" style="mso-line-height-rule:exactly;mso-line-height-alt:{n}px;height:{n}px;line-height:{n}px;font-size:{n}px;">&nbsp;</td></tr></table>').format(n=n)
+  manual = ('<table data-nl="section" data-ez="section" width="100%" height="811" background="' + poster + '" style="width:100%;max-width:100%;height:811px;margin:0;padding:0;border-collapse:collapse;border-spacing:0;background-image:url(\'' + poster + '\');background-repeat:no-repeat;background-size:cover;table-layout:fixed;">'
+            '<tr><td data-nl="hspacer" data-ez="hspacer" aria-hidden="true" width="296" style="width:296px;font-size:0;line-height:0;mso-line-height-rule:exactly">&nbsp;</td>'
+            '<td valign="top" data-ez="cell" style="padding:0;margin:0;vertical-align:top;">' + spacer(400) + spacer(89) + '<div data-ez="text" style="padding:7px;"><div data-probe="copy" style="color:#1c368a;font-size:21px;"><b>Súmate a NestCrea</b></div></div></td></tr></table>')
+  a.build(manual)
+  a.ev("()=>EzApp.select(" + SEC + ")"); a.tab('config')
+  check('a hand-built hero: Content position reads Left 296, Top 489 (400 + 89), Width 304', a.field('config', 'pos-left').input_value() == '296' and a.field('config', 'pos-top').input_value() == '489' and a.field('config', 'pos-width').input_value() == '304')
+  hm = a.export()
+  check('a hand-built hero exports both its spacers as before, and gains the phone scaling', hm.count('data-ez="spacer"') == 2 and 'td.nl-pos1-g1' in hm and 'width="304"' in hm)
+  bm = a.ev("()=>NewsletterHtmlIO.exportBody(EzApp.editor)")
+  ctx, pg, r = measure(sfmc_wrap(bm), 375); ctx.close()
+  check('a hand-built hero at 375px: scaled like a picture instead of a 79px sliver of copy', abs(r['h'] - 507) <= 4 and r['cw'] > 150, r)
+  # Fit height to picture on a plain 1 Section
+  a.clear(); a.palette_click('sect100')
+  a.ev("()=>EzApp.select(" + SEC + ")"); a.tab('edit'); a.set_field('edit', 'bg-image', poster); a.wait(300)
+  check('a plain 1 Section keeps its height when a picture is set', a.fev(ROW)['h'] == '150px')
+  a.tab('config')
+  a.pg.locator('#ez-panel-config [data-ez-field="pos-fit"]').click(timeout=5000)
+  a.pg.wait_for_function("()=>EzApp.frame().contentDocument.querySelector('table[data-nl=section]').style.height==='811px'", timeout=5000)
+  check('"Fit height to picture" sets it to 811px (height attribute too)', a.fev(ROW)['attr'] == '811')
+  check('Content over picture: no console or page errors', not a.errors, a.errors)
+  a.ctx.close()
+
 def main():
   with sync_playwright() as p:
     b = p.chromium.launch()
@@ -1634,6 +1771,8 @@ def main():
     except Exception as e: check('t_fixed600 ran without a test crash', False, repr(e)[:800])
     try: t_hspacer_outlook(b, url)
     except Exception as e: check('t_hspacer_outlook ran without a test crash', False, repr(e)[:800])
+    try: t_content_over_picture(b, 'http://127.0.0.1:%d/index.html' % srv.server_address[1])
+    except Exception as e: check('t_content_over_picture ran without a test crash', False, repr(e)[:800])
     try: t_layout(b, url, 'http://127.0.0.1:%d/index.html' % srv.server_address[1])
     except Exception as e: check('t_layout ran without a test crash', False, repr(e)[:800])
     srv.shutdown(); b.close()

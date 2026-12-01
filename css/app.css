@@ -452,6 +452,54 @@ html, body, #app {
   margin-top: 6px;
 }
 
+/* Settings > Content position (a one-column section over its picture) */
+.ez-pos-title {
+  margin: 14px 0 4px;
+  font: 700 12px/1.2 var(--nl-font);
+  color: var(--nl-on-surface);
+  letter-spacing: .02em;
+}
+
+.ez-anchor {
+  display: grid;
+  grid-template-columns: repeat(3, 26px);
+  grid-auto-rows: 22px;
+  gap: 4px;
+  padding: 6px;
+  width: max-content;
+  border: 1px solid var(--nl-outline-variant);
+  border-radius: 8px;
+  background: var(--nl-field);
+}
+
+.ez-anchor button {
+  border: 1px solid var(--nl-outline-variant);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ez-anchor button:hover,
+.ez-anchor button:focus-visible {
+  background: var(--nl-primary-soft);
+  border-color: var(--nl-primary);
+}
+
+.ez-pos-fit {
+  width: 100%;
+  margin: 4px 0 10px;
+  background: transparent;
+  color: var(--nl-primary);
+  border: 1px solid var(--nl-outline-variant);
+  border-radius: 999px;
+  padding: 8px 10px;
+  cursor: pointer;
+  font: 600 12px/1 var(--nl-font);
+}
+
+.ez-pos-fit:hover { background: var(--nl-primary-soft); }
+
 .ez-sides {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1433,5 +1481,6 @@ button.ez-issue.is-on { background: var(--nl-primary-soft); box-shadow: inset 3p
 .ez-switch-text { font-size: 12px; color: var(--nl-on-surface-variant); }
 #ez-panel-config .ez-field.ez-switch-field { flex-wrap: wrap; }
 #ez-panel-config .ez-field.ez-switch-field > .ez-field-title,
-#ez-panel-edit .ez-field.ez-switch-field > .ez-field-title { flex: 0 0 100%; }
+#ez-panel-edit .ez-field.ez-switch-field { display: block; height: auto; }
+#ez-panel-edit .ez-field.ez-switch-field > .ez-field-title { display: block; height: auto; margin-bottom: 6px; }
 #nl-toolbar .width.is-fixed { background: var(--nl-primary, #0b57d0); color: #fff; }

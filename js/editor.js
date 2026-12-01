@@ -63,6 +63,8 @@
     'td.product-card{height:100% !important;}',
     'td[data-ez="cell"]:empty{min-height:36px;}',
     'table[data-ez="spacer"] td{background-image:repeating-linear-gradient(45deg, rgba(44,46,53,.07) 0 6px, transparent 6px 12px);}',
+    // The top offset of content over a picture would hide the picture behind stripes.
+    'table[data-nl-pos] td[data-ez="cell"] > table[data-ez="spacer"] td{background-image:none;}',
     'body:empty:before{content:"Drag a block here, click one in Blocks, or press Ctrl+K to insert.";display:block;margin:24px;padding:40px 24px;border:2px dashed #c4c7c5;border-radius:12px;text-align:center;color:#747775;font:15px/1.5 ' + FONT + ';}',
     'html.ez-boxes body *{outline:1px dotted rgba(170,170,170,.8);outline-offset:-1px;}',
     '.ez-selected{outline:2px solid __EZ_PRIMARY__;outline-offset:-2px;}',
@@ -81,6 +83,12 @@
     '.ez-h-y{width:28px;height:8px;border-radius:4px;cursor:ns-resize;}',
     '.ez-h-x{width:8px;height:28px;border-radius:4px;cursor:ew-resize;}',
     '.ez-h-col{width:8px;border-radius:4px;cursor:col-resize;background:rgba(255,255,255,.85);}',
+    '.ez-h-pos{width:22px;height:22px;border-radius:50%;cursor:move;display:none;color:__EZ_PRIMARY__;}',
+    '.ez-h-pos svg{display:block;width:14px;height:14px;margin:2px;pointer-events:none;}',
+    '.ez-h-pos:hover,.ez-h-pos.is-active{color:#fff;}',
+    '.ez-h-posw{width:8px;height:28px;border-radius:4px;cursor:ew-resize;}',
+    '.ez-pos-box{position:fixed;z-index:10003;pointer-events:none;display:none;border:1px dashed __EZ_PRIMARY__;}',
+    'html.ez-preview .ez-pos-box{display:none !important;}',
     '#ez-size{position:fixed;z-index:10005;pointer-events:none;display:none;background:#1f2329;color:#fff;font:600 11px/1 Arial,Helvetica,sans-serif;padding:4px 7px;border-radius:4px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.3);}',
     'html.ez-resizing,html.ez-resizing *{user-select:none !important;}',
     'html.ez-preview .ez-handle,html.ez-preview #ez-hovertag,html.ez-preview #ez-size{display:none !important;}',
@@ -687,9 +695,19 @@
     if (!decl(host, 'background-repeat')) setDecl(host, 'background-repeat', 'no-repeat');
     if (!decl(host, 'background-position')) setDecl(host, 'background-position', 'center center');
     if (!decl(host, 'background-size')) setDecl(host, 'background-size', 'cover');
+    // Content over a picture: the section takes the picture's proportions.
+    var placed = host.getAttribute('data-nl') === 'section' ? host : sectionOwner(host);
+    if (placed && placed.getAttribute('data-nl-pos') === '1') {
+      fitPictureHeight(placed, function (ok) { if (ok) { changed(); if (!typingBg()) paintSettings(); } });
+    }
     var typing = document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute('data-ez-field') === 'bg-image';
     if (!typing) rememberAsset(href);
     return true;
+  }
+
+  function typingBg() {
+    var a = document.activeElement;
+    return !!(a && a.getAttribute && a.getAttribute('data-ez-field') === 'bg-image');
   }
 
   function paintSolid(el, color) {
@@ -1022,7 +1040,7 @@
 
   function isHud(node) {
     if (!node || !node.closest) return false;
-    return !!node.closest('#ez-insert, #ez-insert-label, #ez-badge, #ez-tools, #ez-rte, #ez-hovertag, .ez-handle, #ez-size');
+    return !!node.closest('#ez-insert, #ez-insert-label, #ez-badge, #ez-tools, #ez-rte, #ez-hovertag, .ez-handle, #ez-size, #ez-pos-box');
   }
 
   var TEXT_TAGS = /^(P|H[1-6]|LI|BLOCKQUOTE)$/;
@@ -1102,6 +1120,7 @@
 
   function sectionName(table) {
     var cells = firstRowCells(table);
+    if (posParts(table) && (table.getAttribute('data-nl-pos') === '1' || (backgroundUrl(table) && cells.some(function (c) { return c.getAttribute('data-nl') === 'hspacer'; })))) return 'Content over picture';
     if (cells.length === 1) return '1 Section';
     if (cells.length === 3) return '1/3 Section';
     if (cells.length === 2) return pctOf(cells[0]) > 0 && pctOf(cells[0]) < 40 ? '3/7 Section' : '1/2 Section';
@@ -2172,6 +2191,7 @@
     }));
     body.appendChild(sectionMinField(table));
     body.appendChild(valignField(table));
+    if (posParts(table) && hug === 'fill') positionFields(table).forEach(function (node) { body.appendChild(node); });
     if (hug === 'fixed') {
       body.appendChild(numberField('Pixels', parseInt(decl(table, 'width'), 10) || 280, 'width', function (value) {
         var n = parseInt(value, 10);
@@ -2180,6 +2200,222 @@
         setDecl(table, 'width', n + 'px');
       }, 40, 600, 'px'));
     }
+  }
+
+  // ---- Content position over a background picture ---------------------------
+  // A one-column section can place its column anywhere on its picture: a
+  // horizontal spacer on the left (and one on the right for the width) and a
+  // spacer at the top of the column. These are the same parts a hand-built hero
+  // uses, so older emails read back here and the export paths stay the same.
+  var POS_MIN = 80;
+  var POS_EDGE = 24;
+
+  function posParts(table) {
+    if (!table || table.tagName !== 'TABLE' || table.getAttribute('data-nl') !== 'section') return null;
+    var cells = firstRowCells(table);
+    var content = cells.filter(function (cell) { return cell.getAttribute('data-nl') !== 'hspacer'; });
+    if (content.length !== 1) return null;
+    var cell = content[0];
+    var before = cell.previousElementSibling;
+    var after = cell.nextElementSibling;
+    var tops = [];
+    for (var node = cell.firstElementChild; node && node.getAttribute('data-ez') === 'spacer'; node = node.nextElementSibling) tops.push(node);
+    return {
+      table: table,
+      row: cell.parentElement,
+      cell: cell,
+      left: before && before.getAttribute('data-nl') === 'hspacer' ? before : null,
+      right: after && after.getAttribute('data-nl') === 'hspacer' ? after : null,
+      tops: tops
+    };
+  }
+
+  function posOwner(el) {
+    if (!el) return null;
+    if (el.tagName === 'TABLE' && el.getAttribute('data-nl') === 'section') return posParts(el) ? el : null;
+    var table = sectionOwner(el);
+    var parts = table && posParts(table);
+    return parts && parts.cell === el ? table : null;
+  }
+
+  function posWidth(table) {
+    var px = String(decl(table, 'width') || '').match(/^(\d+(?:\.\d+)?)px$/i);
+    return Math.min(600, px ? Math.round(parseFloat(px[1])) : 600);
+  }
+
+  function gapPx(gap, total) {
+    if (!gap) return 0;
+    var g = readGap(gap);
+    return g.unit === '%' ? Math.round(g.n * total / 100) : Math.round(g.n);
+  }
+
+  function spacerPx(table) {
+    var cell = table.querySelector('td');
+    return parseInt(cell && (cell.getAttribute('height') || decl(cell, 'height')), 10) || 0;
+  }
+
+  function readPos(table) {
+    var parts = posParts(table);
+    if (!parts) return null;
+    var total = posWidth(table);
+    var left = gapPx(parts.left, total);
+    var right = gapPx(parts.right, total);
+    return {
+      left: left,
+      top: parts.tops.reduce(function (sum, t) { return sum + spacerPx(t); }, 0),
+      width: Math.max(1, total - left - right),
+      total: total
+    };
+  }
+
+  // The column's own content, without the top offset.
+  function posContentHeight(parts) {
+    var sum = 0;
+    Array.prototype.forEach.call(parts.cell.children, function (child) {
+      if (parts.tops.indexOf(child) !== -1) return;
+      var r = child.getBoundingClientRect();
+      var cs = doc.defaultView.getComputedStyle(child);
+      sum += r.height + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
+    });
+    return Math.round(sum);
+  }
+
+  function blockNode(id) {
+    var tpl = doc.createElement('template');
+    tpl.innerHTML = window.EzBlocks.html(id);
+    return tpl.content.firstElementChild;
+  }
+
+  function writePos(table, next) {
+    var parts = posParts(table);
+    if (!parts) return false;
+    var now = readPos(table);
+    var total = now.total;
+    var left = Math.round(next.left != null ? next.left : now.left);
+    left = Math.max(0, Math.min(total - POS_MIN, isFinite(left) ? left : 0));
+    var width = Math.round(next.width != null ? next.width : now.width);
+    if (!(width > 0)) width = total - left;
+    width = Math.max(POS_MIN, Math.min(total - left, width));
+    var right = total - left - width;
+    var top = Math.round(next.top != null ? next.top : now.top);
+    top = Math.max(0, Math.min(2000, isFinite(top) ? top : 0));
+    [['left', left, true], ['right', right, false]].forEach(function (side) {
+      var gap = parts[side[0]];
+      var n = side[1];
+      if (n <= 0) {
+        if (gap) gap.remove();
+        return;
+      }
+      if (!gap) {
+        gap = gapCell(n, 'px', '');
+        parts.row.insertBefore(gap, side[2] ? parts.cell : parts.cell.nextSibling);
+      } else writeGap(gap, { n: n, unit: 'px', bg: readGap(gap).bg });
+    });
+    if (top > 0) {
+      var first = parts.tops[0];
+      if (!first) {
+        first = blockNode('email-spacer');
+        parts.cell.insertBefore(first, parts.cell.firstChild);
+      }
+      applySpacerHeight(first, top, 2000);
+      parts.tops.slice(1).forEach(function (t) { t.remove(); });
+    } else parts.tops.forEach(function (t) { t.remove(); });
+    table.setAttribute('data-nl-pos', '1');
+    // Fixed columns keep the gaps at their pixels when the copy is long.
+    setDecl(table, 'table-layout', 'fixed');
+    setValign(table, 'top');
+    return true;
+  }
+
+  // 3x3 anchor: the column keeps its width and moves to a corner, an edge or
+  // the middle of the section, 24px in from the edges.
+  function anchorPos(table, col, row) {
+    var parts = posParts(table);
+    var now = readPos(table);
+    if (!parts || !now) return;
+    var width = now.width >= now.total - POS_EDGE ? Math.round(now.total / 2) : now.width;
+    var left = col === 0 ? POS_EDGE : col === 1 ? Math.round((now.total - width) / 2) : now.total - width - POS_EDGE;
+    var inner = posContentHeight(parts);
+    var full = parseInt(decl(table, 'height'), 10) || parseInt(table.getAttribute('height'), 10) || (now.top + inner);
+    var top = row === 0 ? POS_EDGE : row === 1 ? Math.round((full - inner) / 2) : full - inner - POS_EDGE;
+    writePos(table, { left: left, width: width, top: Math.max(0, top) });
+  }
+
+  function backgroundUrl(el) {
+    var css = decl(el, 'background-image') || decl(el, 'background') || '';
+    var match = css.match(/url\(\s*(['"]?)(.*?)\1\s*\)/i);
+    return match ? match[2] : (el.getAttribute('background') || '');
+  }
+
+  // Height = width x the picture's own proportions, so the whole picture shows.
+  function fitPictureHeight(table, done) {
+    var parts = posParts(table);
+    var url = backgroundUrl(table) || (parts ? backgroundUrl(parts.cell) : '');
+    if (!url) { if (done) done(false); return; }
+    var probe = new Image();
+    probe.onload = function () {
+      if (!probe.naturalWidth || !table.isConnected) { if (done) done(false); return; }
+      var h = Math.round(posWidth(table) * probe.naturalHeight / probe.naturalWidth);
+      writeCssSize(table, 'height', h + 'px');
+      if (!table.hasAttribute('height')) table.setAttribute('height', String(h));
+      if (done) done(true, h);
+    };
+    probe.onerror = function () { if (done) done(false); };
+    probe.src = url;
+  }
+
+  function positionFields(table) {
+    var now = readPos(table);
+    var nodes = [];
+    var head = document.createElement('p');
+    head.className = 'ez-pos-title';
+    head.textContent = 'Content position';
+    nodes.push(head);
+    nodes.push(note('Place the column on the background picture. Left and top are pixels from the section\'s top-left corner; width is the column\'s width.'));
+    var grid = document.createElement('div');
+    grid.className = 'ez-anchor';
+    grid.setAttribute('data-ez-field', 'pos-anchor');
+    grid.setAttribute('role', 'group');
+    grid.setAttribute('aria-label', 'Quick position');
+    var names = [['Top left', 'Top center', 'Top right'], ['Middle left', 'Center', 'Middle right'], ['Bottom left', 'Bottom center', 'Bottom right']];
+    for (var r = 0; r < 3; r++) for (var c = 0; c < 3; c++) (function (row, col) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.title = names[row][col];
+      b.setAttribute('aria-label', names[row][col]);
+      b.setAttribute('data-anchor', row + '-' + col);
+      b.addEventListener('click', function () {
+        snapshot();
+        anchorPos(table, col, row);
+        changed();
+        paintSettings();
+      });
+      grid.appendChild(b);
+    })(r, c);
+    var gridField = fieldShell('Quick position');
+    gridField.appendChild(grid);
+    nodes.push(gridField);
+    nodes.push(numberField('Left', now.left, 'pos-left', function (v) { if (v !== '') writePos(table, { left: parseInt(v, 10) }); }, 0, now.total - POS_MIN, 'px'));
+    nodes.push(numberField('Top', now.top, 'pos-top', function (v) { if (v !== '') writePos(table, { top: parseInt(v, 10) }); }, 0, 2000, 'px'));
+    nodes.push(numberField('Width', now.width, 'pos-width', function (v) { if (v !== '') writePos(table, { width: parseInt(v, 10) }); }, POS_MIN, now.total, 'px'));
+    // Always offered: the picture is often set in Edit after this panel was drawn.
+    {
+      var fit = document.createElement('button');
+      fit.type = 'button';
+      fit.className = 'ez-pos-fit';
+      fit.setAttribute('data-ez-field', 'pos-fit');
+      fit.textContent = 'Fit height to picture';
+      fit.addEventListener('click', function () {
+        snapshot();
+        fitPictureHeight(table, function (ok, h) {
+          if (ok) { changed(); paintSettings(); status('Section height set to ' + h + 'px, the picture\'s proportions.'); }
+          else status(backgroundUrl(table) || (posParts(table) && backgroundUrl(posParts(table).cell)) ? 'The background picture did not load, so its size is unknown.' : 'Set a background image first (Edit > Decorations > Background image).');
+        });
+      });
+      nodes.push(fit);
+    }
+    nodes.push(note('Drag the corner handle on the canvas to move the column, the right-edge handle to change its width. On phones the picture, gap and top offset scale together.'));
+    return nodes;
   }
 
   function readValign(el) {
@@ -2215,6 +2451,7 @@
     var section = sectionOwner(cell);
     if (section) body.appendChild(sectionMinField(section));
     body.appendChild(valignField(cell));
+    if (posOwner(cell)) positionFields(section).forEach(function (node) { body.appendChild(node); });
     var social = socialTableOf(cell);
     if (social && cell.contains(social)) {
       body.appendChild(numberField('Icon spacing', social.getAttribute('data-nl-gap') || '8', 'social-gap', function (value) {
@@ -2359,10 +2596,13 @@
     }
   }
 
-  function applySpacerHeight(table, value) {
+  // A hero picture is often 800px or more tall; one spacer can cover it.
+  var SPACER_MAX = 1200;
+
+  function applySpacerHeight(table, value, max) {
     var cell = table && table.querySelector('td');
     var n = parseInt(value, 10);
-    if (!(n >= 1 && n <= 400) || !cell) return;
+    if (!(n >= 1 && n <= (max || SPACER_MAX)) || !cell) return;
     var row = cell.parentElement;
     if (row) row.setAttribute('height', String(n));
     cell.setAttribute('height', String(n));
@@ -2378,7 +2618,7 @@
     var height = cell ? (parseInt(cell.getAttribute('height'), 10) || 32) : 32;
     body.appendChild(numberField('Spacer height', height, 'height', function (value) {
       applySpacerHeight(table, value);
-    }, 1, 400, 'px'));
+    }, 1, SPACER_MAX, 'px'));
   }
 
   // Two divider shapes: this editor's line (a border on the cell) and the original
@@ -3014,7 +3254,7 @@
     if (badge) {
       badge.textContent = on ? '600px fixed' : '600px';
       badge.classList.toggle('is-fixed', on);
-      badge.title = on ? 'Fixed 600px width: the email does not shrink on phones.' : 'Responsive: the 600px column shrinks to fit phones.';
+      badge.title = on ? 'Fixed 600px width: the blocks keep their desktop layout on phones.' : 'Responsive: the 600px column shrinks to fit phones.';
     }
     if (doc && doc.documentElement) doc.documentElement.classList.toggle('ez-fixed-600', on);
   }
@@ -3034,7 +3274,7 @@
     track.className = 'ez-switch-track';
     var text = document.createElement('span');
     text.className = 'ez-switch-text';
-    text.textContent = box.checked ? 'On: keeps 600px on phones' : 'Off: shrinks to fit phones';
+    text.textContent = box.checked ? 'On: keeps the desktop layout on phones' : 'Off: shrinks to fit phones';
     box.addEventListener('change', function () { setFixedWidth(box.checked); });
     label.appendChild(box);
     label.appendChild(track);
@@ -3092,7 +3332,7 @@
   function paintConfig(body, el) {
     if (!el) {
       body.appendChild(fixedWidthField());
-      body.appendChild(note('On: the email stays 600px wide on phones (they zoom it out) instead of shrinking to the screen. Copy HTML and Copy body both keep it.'));
+      body.appendChild(note('On: every block keeps its desktop layout on phones (a min-width on each block); the email still fits the screen. Copy HTML and Copy body both keep it.'));
       body.appendChild(note('Choose a block to edit its label, link, image, spacing, or width. Type, color, and spacing live in Edit.'));
       return;
     }
@@ -3616,7 +3856,8 @@
       node.setAttribute('data-kind', kind);
       if (index != null) node.setAttribute('data-index', String(index));
       node.setAttribute('aria-hidden', 'true');
-      node.title = kind === 'img' ? 'Drag to resize (Shift snaps to 10px)' : kind === 'y' ? 'Drag to change the height' : kind === 'x' ? 'Drag to change the width' : 'Drag to change the column widths';
+      node.title = kind === 'img' ? 'Drag to resize (Shift snaps to 10px)' : kind === 'y' ? 'Drag to change the height' : kind === 'x' ? 'Drag to change the width' : kind === 'pos' ? 'Drag to move the content (Shift snaps to 10px)' : kind === 'posw' ? 'Drag to change the content width' : 'Drag to change the column widths';
+      if (kind === 'pos') node.innerHTML = iconSvg('M13 6v5h5V7.75L22.25 12 18 16.25V13h-5v5h3.25L12 22.25 7.75 18H11v-5H6v3.25L1.75 12 6 7.75V11h5V6H7.75L12 1.75 16.25 6H13z');
       node.addEventListener('pointerdown', startResize);
       doc.documentElement.appendChild(node);
     }
@@ -3625,6 +3866,8 @@
 
   function hideHandles() {
     if (!doc) return;
+    var box = doc.getElementById('ez-pos-box');
+    if (box && !resizing) box.style.display = 'none';
     doc.querySelectorAll('.ez-handle').forEach(function (node) {
       if (!resizing || node !== resizing.node) node.style.display = 'none';
     });
@@ -3684,6 +3927,9 @@
       x.style.left = Math.round(rect.right - 4) + 'px';
       x.style.top = Math.round(rect.top + rect.height / 2 - 14) + 'px';
     }
+    var posTable = posOwner(el);
+    var posNow = posTable && readPos(posTable);
+    if (posNow && (posTable.getAttribute('data-nl-pos') === '1' || posNow.left > 0 || posNow.top > 0)) placePosHandles(posTable, posNow);
     var row = (el.tagName === 'TD' || (el.tagName === 'TABLE' && el.getAttribute('data-nl') === 'section')) ? sectionRowOf(el.tagName === 'TD' ? el : el.querySelector('td')) : null;
     if (row && (el.tagName === 'TABLE' || el.parentElement === row)) {
       var cells = Array.prototype.filter.call(row.cells, function (cell) { return cell.getAttribute('data-nl') !== 'hspacer'; });
@@ -3697,6 +3943,36 @@
         c.style.height = Math.max(16, Math.round(a.height - 8)) + 'px';
       }
     }
+  }
+
+  // The column's box (top offset included) and its two handles.
+  function placePosHandles(table, now) {
+    var parts = posParts(table);
+    if (!parts) return;
+    var r = parts.cell.getBoundingClientRect();
+    var top = r.top;
+    if (parts.tops.length) top = parts.tops[parts.tops.length - 1].getBoundingClientRect().bottom;
+    var box = doc.getElementById('ez-pos-box');
+    if (!box) {
+      box = doc.createElement('div');
+      box.id = 'ez-pos-box';
+      box.className = 'ez-pos-box';
+      box.setAttribute('aria-hidden', 'true');
+      doc.documentElement.appendChild(box);
+    }
+    box.style.display = 'block';
+    box.style.left = Math.round(r.left) + 'px';
+    box.style.top = Math.round(top) + 'px';
+    box.style.width = Math.round(r.width) + 'px';
+    box.style.height = Math.max(8, Math.round(r.bottom - top)) + 'px';
+    var move = handle('pos');
+    move.style.display = 'block';
+    move.style.left = Math.round(r.left - 11) + 'px';
+    move.style.top = Math.round(top - 11) + 'px';
+    var w = handle('posw');
+    w.style.display = 'block';
+    w.style.left = Math.round(r.right - 4) + 'px';
+    w.style.top = Math.round(top + Math.min(40, (r.bottom - top) / 2) - 14) + 'px';
   }
 
   function startResize(event) {
@@ -3721,6 +3997,12 @@
     } else if (kind === 'x') {
       state.gap = readGap(el);
       state.rowWidth = el.parentElement.getBoundingClientRect().width || 600;
+    } else if (kind === 'pos' || kind === 'posw') {
+      state.table = posOwner(el);
+      if (!state.table) return;
+      state.pos = readPos(state.table);
+      // The canvas can be narrower than 600px in the phone previews.
+      state.scale = state.pos.total / (state.table.getBoundingClientRect().width || state.pos.total);
     } else {
       var row = sectionRowOf(el.tagName === 'TD' ? el : el.querySelector('td'));
       var cells = row ? Array.prototype.filter.call(row.cells, function (td) { return td.getAttribute('data-nl') !== 'hspacer'; }) : [];
@@ -3770,9 +4052,21 @@
     } else if (st.kind === 'y') {
       var n = Math.round(st.h + dy);
       if (event.shiftKey) n = Math.round(n / 10) * 10;
-      n = Math.max(4, Math.min(400, n));
+      n = Math.max(4, Math.min(SPACER_MAX, n));
       applySpacerHeight(st.el, n);
       label = 'Height ' + n + ' px';
+    } else if (st.kind === 'pos') {
+      var nl = st.pos.left + dx * st.scale;
+      var nt = st.pos.top + dy * st.scale;
+      if (event.shiftKey) { nl = Math.round(nl / 10) * 10; nt = Math.round(nt / 10) * 10; }
+      writePos(st.table, { left: Math.round(nl), top: Math.round(nt), width: st.pos.width });
+      var at = readPos(st.table);
+      label = 'Left ' + at.left + ' · Top ' + at.top + ' px';
+    } else if (st.kind === 'posw') {
+      var nw = st.pos.width + dx * st.scale;
+      if (event.shiftKey) nw = Math.round(nw / 10) * 10;
+      writePos(st.table, { width: Math.round(nw) });
+      label = 'Width ' + readPos(st.table).width + ' px';
     } else if (st.kind === 'x') {
       var g = st.gap;
       var next = g.unit === '%' ? round(g.n + dx / st.rowWidth * 100) : Math.round(g.n + dx);

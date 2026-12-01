@@ -245,6 +245,27 @@
         gapRow() +
         '</table></td></tr>');
     } },
+    { group: 'Email', id: 'email-hero-over', label: 'Content over picture', html: function () {
+      // A one-column section with the picture as its background. The left gap,
+      // the right gap and the top spacer place the column on the picture;
+      // Settings > Content position and the canvas handles change them.
+      var pic = 'https://placehold.co/600x800/f3f3f3/888686?text=Background+picture';
+      var spacer = '<table data-ez="spacer" role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;margin:0;border-collapse:collapse;">' +
+        '<tr height="460"><td height="460" style="mso-line-height-rule:exactly;mso-line-height-alt:460px;height:460px;line-height:460px;font-size:460px;">&nbsp;</td></tr></table>';
+      function gap(n) {
+        return '<td data-nl="hspacer" data-ez="hspacer" aria-hidden="true" width="' + n + '" style="width:' + n + 'px;font-size:0;line-height:0;mso-line-height-rule:exactly;">&nbsp;</td>';
+      }
+      return '<table data-nl="section" data-ez="section" data-nl-pos="1" width="100%" height="800" background="' + pic + '" ' +
+        'style="width:100%;max-width:100%;height:800px;margin:0;padding:0;border-collapse:collapse;border-spacing:0;table-layout:fixed;' +
+        'background-image:url(\'' + pic + '\');background-repeat:no-repeat;background-position:center center;background-size:cover;">' +
+        '<tr>' + gap(300) +
+        '<td valign="top" data-ez="cell" style="padding:0;margin:0;vertical-align:top;">' + spacer +
+        '<div data-ez="text" style="padding:0 0 16px;font-family:' + FONT + ';color:' + TEXT + ';">' +
+        '<h2 data-ez="text" style="margin:0 0 8px;font-size:26px;line-height:1.25;font-weight:700;color:' + INK + ';">Headline on the picture</h2>' +
+        '<p data-ez="text" style="margin:0;font-size:16px;line-height:1.5;">Set the background in Decorations, then Settings &gt; Content position moves this column.</p></div>' +
+        button('Call to action', 'https://example.com', null, 'left') +
+        '</td>' + gap(24) + '</tr></table>';
+    } },
     { group: 'Email', id: 'email-image-text', label: 'Image + text', html: function () {
       return table('<tr><td width="46%" valign="top" data-ez="cell" style="width:46%;padding:8px 12px 8px 0;vertical-align:top;">' + img(260, 180, 'Image', 'left') + '</td>' +
         '<td width="54%" valign="top" data-ez="cell" style="width:54%;padding:8px 0 8px 12px;vertical-align:top;font-family:' + FONT + ';">' +
