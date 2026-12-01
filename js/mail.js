@@ -1,6 +1,17 @@
-// Email export. This file turns the canvas HTML into the message that
-// Salesforce and old Outlook receive. It has no third-party dependencies.
-// The editor hands it a small surface: getHtml, Canvas.getFrameEl, loadHtml.
+// Email paste and export (js/mail.js).
+// This file turns the canvas HTML into the message that Salesforce and old
+// Outlook receive, and the other way around on Paste HTML. It has no
+// third-party dependencies. The editor hands it getHtml, Canvas.getFrameEl
+// and loadHtml.
+//
+// In order: sanitizing a paste and taking our own export extras back off
+// (Outlook comments, width pins, the email column); Copy HTML / Copy body;
+// Fixed 600px width (min-width on each block, so the layout does not
+// change on a phone); pixel widths for a row with a horizontal spacer
+// (otherwise Word squeezes the spacer and the copy sits flush left);
+// VML background pictures; phone rules for Content over a picture;
+// pretty-printed HTML; the Old Outlook preview (a Chromium stand-in,
+// not a real Word window).
 (function () {
   var TITLE_KEY = 'newsletter-project-email-title';
   var LANG_KEY = 'newsletter-project-email-lang';
@@ -66,6 +77,7 @@
     return out;
   }
 
+  // ---- Paste HTML: split a document into body, css, title and lang -----------
   function split(raw) {
     var source = String(raw || '').trim();
     if (!source) return { error: 'Paste some HTML first.' };
@@ -532,6 +544,10 @@
     });
   }
 
+  // ---- Paste HTML: take our export extras back off ---------------------------
+  // Outlook comments, width pins, the 600px email column and the fixed-width
+  // marker are written fresh on the next Copy HTML, so they must not stay on
+  // the canvas or each paste would add another layer.
   function undoExport(html, fluid) {
     if (!html || !/nl-pct|data-nl-ol|v:rect|\[if mso\]/i.test(html)) return html;
     var doc = document.implementation.createHTMLDocument('');
@@ -598,6 +614,7 @@
     return text.length === 0;
   }
 
+  // ---- Paste HTML: load onto the canvas --------------------------------------
   function importHtml(editor, raw, options) {
     var parsed = split(raw);
     if (parsed.error) return parsed;
@@ -832,6 +849,7 @@
     el.setAttribute('class', (elClass(el) + ' nl-fx').trim().replace(/\s+/g, ' '));
   }
 
+  // ---- Copy HTML: wrap the canvas in a full email document -------------------
   function exportHtml(editor) {
     var fragment = String(inlinedFragment(editor)).trim();
     var styles = [];
@@ -1299,6 +1317,13 @@
     });
   }
 
+  // ---- Pixel widths for Outlook, and the Fixed 600px min-width pins ----------
+  // A cell beside a horizontal spacer with no width of its own is treated as
+  // 600px, so the Outlook boxes inside it overflow the row and Word squeezes
+  // the spacer away. sizeGapRows gives that cell the leftover pixels.
+  // When Fixed 600px width is on, each block also gets min-width at its
+  // desktop size so a phone can still shrink the page, but the layout does
+  // not stack or reflow.
   function outlookSizes(html, editor) {
     var hugs = measureSectionHugs(editor);
     var parsed = new DOMParser().parseFromString('<!DOCTYPE html><html><body><div id="nl-root">' + html + '</div></body></html>', 'text/html');
@@ -2454,6 +2479,9 @@
       ';">' + html + '</td></tr></table>';
   }
 
+  // ---- VML background pictures for old Outlook -------------------------------
+  // Word ignores CSS background-image. A VML v:rect paints the picture, sized
+  // in pixels and capped at the 600px column.
   function outlookBackgrounds(html, measuredHeights) {
     if (typeof DOMParser === 'undefined') return html;
     var parsed = new DOMParser().parseFromString('<!DOCTYPE html><html><body><div id="nl-root">' + html + '</div></body></html>', 'text/html');
@@ -2903,6 +2931,7 @@
     }).join('\n').trim();
   }
 
+  // ---- Copy body: the inner markup for a Salesforce HTML block ---------------
   function exportBody(editor) {
     var html = exportHtml(editor);
     var match = html.match(/<body\b[^>]*>([\s\S]*)<\/body>/i);
@@ -3266,6 +3295,9 @@
       '.nl-ol-vml{display:block;overflow:hidden;}';
   }
 
+  // ---- Old Outlook preview (Chromium stand-in, not Word) ---------------------
+  // Resolves MSO conditionals, paints VML as HTML, and drops media queries
+  // because Word does not read them.
   function outlookPreviewHtml(documentHtml, zoom) {
     var resolved = resolveMso(documentHtml);
     resolved = resolved.replace(/<xml\b[\s\S]*?<\/xml>/gi, '');

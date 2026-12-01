@@ -1,5 +1,9 @@
-// Block catalog. Each block is an HTML string the canvas inserts as-is.
-// Pictures point at their own URLs. The app itself does not load a library.
+// Block catalog (js/blocks.js).
+// Each block is an HTML string the canvas inserts as-is. Pictures point at
+// their own URLs. The app itself does not load a library. js/editor.js calls
+// EzBlocks.html(id) when a tile is clicked or dragged, and EzBlocks.list()
+// to paint the palette. Ids here are catalog keys (text, email-hero), not
+// the text-1 / button-2 ids written onto the canvas.
 (function () {
   var FONT = 'Arial, Helvetica, sans-serif';
   var TEXT = '#2c2e35';

@@ -1,3 +1,7 @@
+/* EzBuilder editor chrome (css/app.css). These rules style the toolbar,
+   panels and dialogs. They are not written into Copy HTML or Copy body.
+   The email on the canvas has its own styles, inlined on each element. */
+
 :root {
   --nl-primary: #0b57d0;
   --nl-on-primary: #ffffff;

@@ -1,6 +1,7 @@
-// EzBuilder studio layer: toasts, quick insert (Ctrl+K), the Email check and the
-// keyboard shortcut sheet. Plain JavaScript, works offline, adds nothing to the
-// exported email.
+// EzBuilder studio layer (js/studio.js): toasts, quick insert (Ctrl+K), the
+// Email check and the keyboard shortcut sheet. Plain JavaScript, works
+// offline, adds nothing to the exported email. It talks to the canvas through
+// window.EzApp, which js/editor.js sets up once the iframe is ready.
 (function () {
   'use strict';
 
