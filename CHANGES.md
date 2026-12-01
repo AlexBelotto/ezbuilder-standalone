@@ -1,3 +1,18 @@
+# Old Outlook horizontal spacer, fixed 600px reworked (1 Dec 2026)
+
+- **Horizontal spacer in Old Outlook:** the content cell next to a spacer had no width, so every Outlook-only box and text table inside it was sized for the whole 600px email. The row came out wider than 600, Word squeezed the spacer column away, and the content ended up flush left. Now the cells beside a spacer get the width that is actually left (600 - 296 = 304px) as a `width` attribute and an Outlook-only `.nl-owN` rule, the spacer gets `mso-width-alt`, and the boxes and text tables inside follow that width. Other clients get `width:auto` for that cell, so they lay it out as before. Paste HTML takes all of it back off.
+- **Section height:** setting a section's height in Edit only changed its CSS, so a section with `height="150"` still showed 150px tall in Old Outlook after you set 10px. The editor now updates the attribute too, and the export lines up an old mismatch with the CSS height.
+- **Paste HTML, background picture on a section:** the Outlook box around a section with a background picture was left behind on paste and the email column was lost. Paste now takes the picture's shape off first, so the round trip is stable.
+- **Fixed 600px width (non-responsive), reworked:** the email shrinks to fit the screen like any email, but its blocks keep the desktop layout. When the switch is on:
+  - every block container gets `min-width` at its desktop pixels (600px for full width, 300px for a 1/2 column, and so on), inline and in the `.nl-owN` `!important` rules (class `nl-fx`);
+  - the column table carries `class="nl-fixed-600"`, with one small rule so a template's phone `max-width` rules leave its blocks alone;
+  - columns never stack on phones.
+- **Removed from the fixed export:** the `width=600` viewport (it is `width=device-width` again), the body min-width, the Gmail no-wrap line, the page shell and the `:has()` rules.
+- **Paste HTML:** emails from the first fixed version and from the new one both turn the switch on. Paste removes the old shell or the min-widths, so they never double up.
+- With the switch off, every block exports exactly as before.
+- **Salesforce template:** the phone rules skip `.nl-fixed-600` blocks, so a fixed email keeps its columns side by side at 375px. The `:has()` block is gone.
+- Tests: `t_fixed600` was rewritten and `t_hspacer_outlook` is new. Full suite 499/499.
+
 # Fixed 600px width (non-responsive) (27 Nov 2026)
 
 - **Where:** click empty canvas (the page). The switch "Fixed 600px width (non-responsive)" is in Settings and in Edit > Dimension, and Ctrl+K has "Fixed 600px width (non-responsive) on/off". It is off by default. While it is on, the toolbar badge reads **600px fixed**. It is saved with the email in this browser and works with undo and redo.

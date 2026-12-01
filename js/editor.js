@@ -2722,6 +2722,13 @@
     }
     var host = (name === 'height' || name === 'max-width') && (el.getAttribute('data-ez') === 'divider') ? (el.querySelector('td') || el) : el;
     setDecl(host, name, v);
+    if (name === 'height' && host.hasAttribute('height') && host.tagName !== 'IMG') {
+      // Outlook reads the height attribute. A section made at 150px and set to
+      // 10px here kept height="150" and stayed 150px tall in Old Outlook.
+      var tall = v.match(/^(\d+(?:\.\d+)?)(?:px)?$/i);
+      if (tall) host.setAttribute('height', String(Math.round(parseFloat(tall[1]))));
+      else host.removeAttribute('height');
+    }
     if (name !== 'width') return;
     var px = v.match(/^(\d+(?:\.\d+)?)px$/i);
     if (host.tagName === 'IMG' && px) host.setAttribute('width', String(Math.round(parseFloat(px[1]))));

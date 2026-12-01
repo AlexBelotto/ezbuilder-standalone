@@ -202,7 +202,7 @@
   // pins, helper classes and an email column. Kept in the canvas, the next
   // export adds them again, so each round trip grew the email. They are taken
   // out here and the next export writes them fresh.
-  var OWN_CLASS = /^(?:nl-ow\d+|nl-pct|nl-full|nl-vbg)$/;
+  var OWN_CLASS = /^(?:nl-ow\d+|nl-pct|nl-full|nl-vbg|nl-fx)$/;
   var BOX_OPEN = /^\[if mso\]><table role="presentation" align="center" width="\d+"[^>]*><tr><td width="\d+"[^>]*><!\[endif\]$/i;
   var BOX_CLOSE = /^\[if mso\]><\/td><\/tr><\/table><!\[endif\]$/i;
   var VML_OPEN = /^\[if gte mso 9\]><table role="presentation" align="center"[^>]*><tr><td[^>]*><v:rect\b[\s\S]*<v:textbox\b[^>]*><!\[endif\]$/i;
@@ -216,7 +216,7 @@
   function fluidWidths(css) {
     var map = {};
     String(css || '').replace(/\.nl-ow(\d+)\s*\{([^}]*)\}/g, function (rule, n, body) {
-      var width = (body.match(/(?:^|;)\s*width\s*:\s*(\d+(?:\.\d+)?%)/i) || [])[1];
+      var width = (body.match(/(?:^|;)\s*width\s*:\s*(\d+(?:\.\d+)?%|auto)(?=[\s;!]|$)/i) || [])[1];
       if (width) map[n] = width;
       return rule;
     });
@@ -312,7 +312,11 @@
   }
 
   function undoOutlookComments(root) {
-    allComments(root).forEach(function (comment) {
+    // Background shapes first: one can sit inside a 600px Outlook box, and that
+    // box's two comments only pair up once the shape between them is gone.
+    var comments = allComments(root);
+    var shapes = comments.filter(function (c) { return isComment(c, VML_OPEN); });
+    shapes.concat(comments.filter(function (c) { return !isComment(c, VML_OPEN); })).forEach(function (comment) {
       if (!comment.parentNode) return;
       if (isComment(comment, OUTLOOK_COPY)) {
         var open = nextNode(comment);
@@ -362,7 +366,14 @@
       if (keep.length) el.setAttribute('class', keep.join(' '));
       else el.removeAttribute('class');
       var style = dropDecl(el.getAttribute('style') || '', 'mso-width-alt');
+      // Fixed width wrote this minimum on export (nl-fx). The setting brings it back.
+      if (names.indexOf('nl-fx') !== -1) style = dropDecl(style, 'min-width');
       var pct = slot && fluid ? fluid[slot] : '';
+      if (pct === 'auto') {
+        // A column beside a horizontal spacer: its pixel width was for Word only.
+        el.removeAttribute('width');
+        pct = '';
+      }
       if (pct) {
         style = replaceDecl(style, 'width', pct);
         if (el.hasAttribute('width')) el.setAttribute('width', pct);
@@ -373,7 +384,7 @@
     });
     // A narrow aligned table gets mso-width-alt from its pixel width on
     // export (outlookAlignment). It is written again from the width.
-    Array.prototype.forEach.call(root.querySelectorAll('table[style*="mso-width-alt"]'), function (el) {
+    Array.prototype.forEach.call(root.querySelectorAll('table[style*="mso-width-alt"], td[data-nl="hspacer"][style*="mso-width-alt"]'), function (el) {
       var style = dropDecl(el.getAttribute('style') || '', 'mso-width-alt').replace(/^\s*;+|;+\s*$/g, '').trim();
       if (style) el.setAttribute('style', style);
       else el.removeAttribute('style');
@@ -777,36 +788,47 @@
       '</table></td></tr></table>';
   }
 
-  // Fixed width (Page settings): the email keeps its 600px look on phones. The
-  // editor keeps it as min-width:600px on the page. The export puts the column
-  // in a shell that will not shrink: min-width on the tables and cells for
-  // Apple Mail, Outlook and most webmail, a no-wrap line that Gmail's apps
-  // cannot squeeze, and !important rules that win over a template's phone
-  // rules (the Salesforce template sets 600px tables to 100% on phones).
+  // Fixed width (Page settings, "non-responsive"). The email still shrinks to
+  // fit a small screen, but its layout does not change: every block container
+  // inside the 600px column keeps a min-width of the pixels it has on desktop
+  // (600px for a full-width block, 276px for a 46% column), so columns stay
+  // side by side instead of narrowing or stacking. The editor keeps the choice
+  // as min-width:600px on the page; the export does not write that on the body.
   var FIXED_WIDTH = 600;
 
   function isFixedBody(style) {
     return /(?:^|;)\s*min-width\s*:\s*600px\s*(?:!important\s*)?(?:;|$)/i.test(String(style || ''));
   }
 
+  // Same shell as emailColumn. The class marks a fixed email for Paste HTML and
+  // for the Salesforce template, whose phone rules must leave it alone.
   function fixedColumn(inner) {
-    var nbsp = [];
-    for (var i = 0; i < 33; i++) nbsp.push('&nbsp;');
-    return '<table role="presentation" class="nl-fixed-page" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;min-width:' + FIXED_WIDTH + 'px;border-collapse:collapse;">' +
-      '<tr><td align="center" class="nl-fixed-cell" style="min-width:' + FIXED_WIDTH + 'px;">' +
-      '<table role="presentation" class="nl-fixed-600" cellpadding="0" cellspacing="0" border="0" align="center" width="' + FIXED_WIDTH + '" style="width:' + FIXED_WIDTH + 'px;min-width:' + FIXED_WIDTH + 'px;max-width:' + FIXED_WIDTH + 'px;border-collapse:collapse;">' +
-      '<tr><td class="nl-fixed-cell" width="' + FIXED_WIDTH + '" style="width:' + FIXED_WIDTH + 'px;min-width:' + FIXED_WIDTH + 'px;">' + inner + '</td></tr>' +
-      '<tr><td class="nl-fixed-gmail" style="min-width:' + FIXED_WIDTH + 'px;font-size:0;line-height:0;mso-line-height-rule:exactly;mso-hide:all;">' +
-      '<div style="white-space:nowrap;font:15px courier;line-height:0;color:transparent;mso-hide:all;">' + nbsp.join(' ') + '</div></td></tr>' +
+    return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;">' +
+      '<tr><td align="center">' +
+      '<table role="presentation" class="nl-fixed-600" cellpadding="0" cellspacing="0" border="0" align="center" width="600" style="width:600px;max-width:600px;border-collapse:collapse;">' +
+      '<tr><td>' + inner + '</td></tr>' +
       '</table></td></tr></table>';
   }
 
+  // Keeps a template's phone rules (max-width:100% on every table) from
+  // squeezing the blocks of a fixed email.
   function fixedCss() {
-    var px = FIXED_WIDTH + 'px';
-    // :has() is in its own block: a client that cannot read it drops only that block.
-    return '<style type="text/css">table.nl-fixed-600.nl-fixed-600{width:' + px + ' !important;min-width:' + px + ' !important;max-width:' + px + ' !important;}' +
-      'table.nl-fixed-page.nl-fixed-page,td.nl-fixed-cell.nl-fixed-cell,td.nl-fixed-gmail.nl-fixed-gmail{min-width:' + px + ' !important;}</style>' +
-      '<style type="text/css">.email-shell:has(.nl-fixed-600),.stylingblock-content-wrapper:has(.nl-fixed-600){width:' + px + ' !important;min-width:' + px + ' !important;max-width:none !important;}</style>';
+    return '<style type="text/css">table.nl-fixed-600 table,table.nl-fixed-600 td{max-width:none !important;}</style>';
+  }
+
+  function insideFixed(el) {
+    var column = el.closest ? el.closest('table.nl-fixed-600') : null;
+    return !!(column && column !== el);
+  }
+
+  function pinMinWidth(el, px) {
+    if (el.tagName === 'TD' || el.tagName === 'TH') {
+      // A cell's min-width does not count its padding.
+      var sides = boxSides(paddingValue(styleMap(el.getAttribute('style'))));
+      px = Math.max(1, px - sidePx(sides.left) - sidePx(sides.right));
+    }
+    el.setAttribute('style', replaceDecl(el.getAttribute('style') || '', 'min-width', px + 'px'));
+    el.setAttribute('class', (elClass(el) + ' nl-fx').trim().replace(/\s+/g, ' '));
   }
 
   function exportHtml(editor) {
@@ -830,6 +852,12 @@
       return ' style=' + quote + declarations(style).join(';') + quote;
     });
     var fixed = isFixedBody((bodyOpen.match(/\sstyle=(['"])([\s\S]*?)\1/i) || [])[2]);
+    if (fixed) {
+      bodyOpen = bodyOpen.replace(/\sstyle=(['"])([\s\S]*?)\1/i, function (_, quote, style) {
+        var kept = declarations(style).filter(function (part) { return !/^min-width\s*:/i.test(part); });
+        return kept.length ? ' style=' + quote + kept.join(';') + quote : '';
+      });
+    }
     inner = fixed ? fixedColumn(inner) : emailColumn(inner);
     var sized = outlookSizes(inner, editor);
     inner = outlookBackgrounds(sized.html, measureBackgroundHeights(editor));
@@ -847,7 +875,7 @@
         '<style>v\\:* { behavior:url(#default#VML); display:inline-block; } o\\:* { behavior:url(#default#VML); }</style>\n<![endif]-->\n'
       : '';
     var documentHtml = '<!DOCTYPE html>\n' + htmlOpen + '\n<head>\n<meta charset="utf-8">\n' +
-      (fixed ? '<meta name="viewport" content="width=' + FIXED_WIDTH + '">\n' : '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n') +
+      '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n' +
       '<meta http-equiv="X-UA-Compatible" content="IE=edge">\n<title>' + title + '</title>\n' +
       msoHead + styles.join('\n') + '\n</head>\n' + bodyOpen + '\n' + inner + '\n</body>\n</html>\n';
     return restoreMergeCode(indentHtml(stripEditorBoxSizing(documentHtml)));
@@ -1285,6 +1313,8 @@
     Array.prototype.forEach.call(root.querySelectorAll('img[data-nl-href]'), function (img) {
       img.removeAttribute('data-nl-href');
     });
+    syncSectionHeights(root);
+    var gapCells = sizeGapRows(root);
     var jobs = [];
     Array.prototype.forEach.call(root.querySelectorAll('table, td, th'), function (el) {
       var pct = ownPercentText(el);
@@ -1298,9 +1328,12 @@
     });
     var fluid = [];
     var fixed = [];
+    var fixedEmail = !!root.querySelector('table.nl-fixed-600');
     jobs.forEach(function (job, index) {
       var cls = 'nl-ow' + (index + 1);
       var full = job.pct === '100%';
+      // Fixed width: a block container keeps its desktop pixels as a minimum.
+      if (fixedEmail && insideFixed(job.el) && !explicitMinWidth(job.el.getAttribute('style'))) pinMinWidth(job.el, job.px);
       // A pixel or partial percent the user set has to win. nl-full and the
       // fluid rule both force min-width:100% !important, which would erase it.
       var pinnedMin = explicitMinWidth(job.el.getAttribute('style'));
@@ -1317,12 +1350,78 @@
       } else {
         job.el.setAttribute('width', String(job.px));
         job.el.setAttribute('style', pinWidth(job.el.getAttribute('style'), job.px));
-        fluid.push('.' + cls + '{width:' + job.pct + ' !important;}');
+        var keepMin = fixedEmail ? explicitMinWidth(job.el.getAttribute('style')) : '';
+        fluid.push('.' + cls + '{width:' + job.pct + ' !important;' + (keepMin ? 'min-width:' + keepMin + ' !important;' : '') + '}');
       }
+      fixed.push('.' + cls + '{width:' + job.px + 'px !important;}');
+    });
+    // A column beside a horizontal spacer gets the pixels that are left for
+    // Word. Every other client keeps sizing it on its own (width:auto).
+    gapCells.forEach(function (job, index) {
+      var cls = 'nl-ow' + (jobs.length + index + 1);
+      if (fixedEmail && insideFixed(job.el) && !explicitMinWidth(job.el.getAttribute('style'))) pinMinWidth(job.el, job.px);
+      job.el.setAttribute('class', (elClass(job.el) + ' ' + cls).trim().replace(/\s+/g, ' '));
+      var gapMin = fixedEmail ? explicitMinWidth(job.el.getAttribute('style')) : '';
+      fluid.push('.' + cls + '{width:auto !important;' + (gapMin ? 'min-width:' + gapMin + ' !important;' : '') + '}');
       fixed.push('.' + cls + '{width:' + job.px + 'px !important;}');
     });
     fitImages(root, editor);
     return { html: root.innerHTML, css: widthCss(fluid, fixed) };
+  }
+
+  // Old Outlook reads a section's height attribute, other clients its CSS.
+  // A section made at 150px and later set to 10px kept height="150", so it
+  // was 150px tall only in Old Outlook. The attribute follows the CSS.
+  function syncSectionHeights(root) {
+    Array.prototype.forEach.call(root.querySelectorAll('table[data-nl="section"][height]'), function (table) {
+      var css = pxLength(styleMap(table.getAttribute('style')).height);
+      var attr = digitLength(table.getAttribute('height'));
+      if (css && attr && css !== attr) table.setAttribute('height', String(css));
+    });
+  }
+
+  // A row with a horizontal spacer. Word sized every Outlook box inside the
+  // other column at the full 600px (it had no width of its own), the row grew
+  // past the column, and Word squeezed the spacer away: the content sat flush
+  // left. The spacer gets its pixel width, and each column without a width gets
+  // what is left, so the boxes inside it are sized from that.
+  function sizeGapRows(root) {
+    var out = [];
+    var rows = [];
+    Array.prototype.forEach.call(root.querySelectorAll('td[data-nl="hspacer"], th[data-nl="hspacer"]'), function (gap) {
+      var row = gap.parentElement;
+      if (row && row.tagName === 'TR' && rows.indexOf(row) === -1) rows.push(row);
+    });
+    rows.forEach(function (row) {
+      var table = parentTable(row.cells[0]);
+      if (!table) return;
+      var total = Math.max(1, Math.min(EMAIL_WIDTH, elementWidth(table)));
+      var cells = Array.prototype.filter.call(row.children, function (node) { return node.tagName === 'TD' || node.tagName === 'TH'; });
+      var used = 0;
+      var open = [];
+      cells.forEach(function (cell) {
+        var style = styleMap(cell.getAttribute('style'));
+        var px = pxLength(style.width) || digitLength(cell.getAttribute('width'));
+        var pct = ownPercentText(cell);
+        if (!px && pct) px = Math.round(total * parseFloat(pct) / 100);
+        if (px) {
+          used += px;
+          if (cell.getAttribute('data-nl') === 'hspacer') {
+            if (!pct) cell.setAttribute('width', String(px));
+            if (!/mso-width-alt\s*:/i.test(cell.getAttribute('style') || '')) {
+              cell.setAttribute('style', replaceDecl(cell.getAttribute('style') || '', 'mso-width-alt', String(px * 15)));
+            }
+          }
+        } else open.push(cell);
+      });
+      if (!open.length) return;
+      var share = Math.max(1, Math.floor((total - used) / open.length));
+      open.forEach(function (cell) {
+        cell.setAttribute('width', String(share));
+        out.push({ el: cell, px: share });
+      });
+    });
+    return out;
   }
 
   function elClass(el) {

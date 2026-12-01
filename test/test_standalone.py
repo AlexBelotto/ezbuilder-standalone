@@ -1459,10 +1459,14 @@ def t_fixed600(b, url):
   h = a.export(); body = a.ev("()=>NewsletterHtmlIO.exportBody(EzApp.editor)")
   flat = h.replace(' ', '')
   col = re.search(r'<table[^>]*class="nl-fixed-600"[^>]*>', h)
-  check('Copy HTML: a 600px fixed column with width="600" and min-width:600px', col is not None and 'width="600"' in col.group(0) and 'min-width:600px' in col.group(0).replace(' ', ''), col.group(0) if col else h[:400])
-  check('Copy HTML: the page table, cells and Gmail line keep min-width:600px', all(x in h for x in ('nl-fixed-page', 'nl-fixed-cell', 'nl-fixed-gmail')) and 'min-width:600px!important' in flat)
-  check('Copy HTML: viewport is width=600 and body has min-width:600px', 'content="width=600"' in h and re.search(r'<body[^>]*min-width:\s*600px', h) is not None)
-  check('Copy body: has the fixed column and its !important rules', 'class="nl-fixed-600"' in body and 'table.nl-fixed-600.nl-fixed-600' in body and ':has(.nl-fixed-600)' in body)
+  check('Copy HTML: the 600px column carries the nl-fixed-600 marker', col is not None and 'width="600"' in col.group(0), col.group(0) if col else h[:400])
+  mins = re.findall(r'class="[^"]*\bnl-fx\b[^"]*"[^>]*style="[^"]*min-width:(\d+)px', h)
+  check('Copy HTML: every block container keeps its desktop pixels as min-width (600px, 300px in a 1/2 column)', mins.count('600') >= 4 and mins.count('300') >= 2, mins)
+  rules = dict(re.findall(r'\.(nl-ow\d+) \{([^}]*)\}', h[:h.find('<!--[if mso]>')]))
+  fx_cls = re.findall(r'class="[^"]*\bnl-fx\b[^"]*\b(nl-ow\d+)\b', h)
+  check('Copy HTML: the non-Outlook .nl-owN rules keep that min-width (no min-width:100% override)', fx_cls and all('min-width:' in rules.get(c, '') and 'min-width:100%' not in rules.get(c, '') for c in fx_cls), [(c, rules.get(c)) for c in fx_cls[:4]])
+  check('Copy HTML: normal viewport, no body min-width, no Gmail line, no page shell, no :has()', 'content="width=device-width, initial-scale=1.0"' in h and not re.search(r'<body[^>]*min-width', h) and not any(x in h for x in ('nl-fixed-gmail', 'nl-fixed-page', 'nl-fixed-cell', ':has(', 'content="width=600"')))
+  check('Copy body: has the marker and the small rule that keeps template phone rules off the blocks', 'class="nl-fixed-600"' in body and 'table.nl-fixed-600 table' in body and ':has(' not in body)
   # editor phone previews keep 600px
   for dev, w in (('Mobile portrait', 375), ('Mobile landscape', 480)):
     a.ev("(d)=>EzApp.setDevice(d)", dev); a.wait(250)
@@ -1512,23 +1516,91 @@ def t_fixed600(b, url):
   path = os.path.join(ROOT, 'templates', 'sfmc-template.html')
   tpl = open(path, encoding='utf-8').read()
   slot = re.search(r'<div data-type="slot" data-key="bodycontent"[^>]*></div>', tpl).group(0)
-  check('SFMC template keeps .nl-fixed-600 at 600px on phones', 'table.nl-fixed-600.nl-fixed-600' in tpl and ':has(.nl-fixed-600)' in tpl)
+  check('SFMC template leaves .nl-fixed-600 blocks alone on phones (and has no :has())', 'table.nl-fixed-600.nl-fixed-600' in tpl and 'table.nl-fixed-600 table' in tpl and ':has(' not in tpl)
   def wrap(bd):
     return tpl.replace(slot, '<table cellpadding="0" cellspacing="0" width="100%" role="presentation" style="min-width: 100%;" class="stylingblock-content-wrapper"><tr><td class="stylingblock-content-wrapper camarker-inner">' + bd + '</td></tr></table>')
-  M = """()=>{const s=document.querySelector('.email-shell'); const f=document.querySelector('table.nl-fixed-600'); const hero=document.querySelector('.nl-fixed-600 table');
-    return {vw: innerWidth, shell: s ? Math.round(s.getBoundingClientRect().width) : null, col: f ? Math.round(f.getBoundingClientRect().width) : null, inner: hero ? Math.round(hero.getBoundingClientRect().width) : null, scroll: document.documentElement.scrollWidth}}"""
+  M = """()=>{const s=document.querySelector('.email-shell'); const f=document.querySelector('table.nl-fixed-600');
+    const sec=[...document.querySelectorAll('table[data-nl=section]')].find(t=>t.rows[0] && t.rows[0].cells.length===2);
+    const cells=sec ? [...sec.rows[0].cells].map(c=>{const r=c.getBoundingClientRect(); return {l:Math.round(r.left), t:Math.round(r.top), w:Math.round(r.width)}}) : [];
+    return {vw: innerWidth, shell: s ? Math.round(s.getBoundingClientRect().width) : null, fixed: !!f, cells: cells, scroll: document.documentElement.scrollWidth}}"""
   for label, page, fixed in (('SFMC + Copy body (on)', wrap(body), True), ('SFMC + Copy body (off)', wrap(off_body), False), ('Copy HTML (on)', h, True)):
     ctx = b.new_context(viewport={'width': 375, 'height': 800}); pg = ctx.new_page(); errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
     pg.set_content(page); pg.wait_for_timeout(300)
     r = pg.evaluate(M)
+    c = r['cells']
     if fixed:
-      check('%s at 375px: stays 600px wide, does not shrink to the screen' % label, r['col'] == 600 and r['inner'] == 600 and r['scroll'] >= 600 and (label.startswith('Copy HTML') or r['shell'] >= 600), r)
+      check('%s at 375px: the two columns stay side by side at 300px each' % label, len(c) == 2 and c[0]['t'] == c[1]['t'] and c[1]['l'] >= c[0]['l'] + 299 and c[0]['w'] == 300 and c[1]['w'] == 300, r)
+      if label.startswith('SFMC'): check('%s: the page shell still fits the 375px screen (the mail app zooms the content)' % label, r['shell'] == 375, r)
     else:
-      check('%s at 375px: responsive as before (375px, no sideways scroll)' % label, r['col'] is None and r['shell'] == 375 and r['scroll'] <= 375, r)
+      check('%s at 375px: responsive as before (375px, no sideways scroll)' % label, not r['fixed'] and r['shell'] == 375 and r['scroll'] <= 375, r)
     check('%s: no page errors' % label, not errs, errs)
     if label.startswith('SFMC + Copy body (on)'): pg.screenshot(path=os.path.join(SHOTS, 'standalone_fixed600_mobile.png'), full_page=True)
     ctx.close()
+  # emails exported with the first version of the switch (page shell, Gmail line, width=600 viewport) paste back as the new markup
+  fx = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures')
+  a = App(b, url); a.clear()
+  a.ev("(x)=>EzApp.add(x,{quiet:true})", 'sect50'); a.ev("()=>EzApp._.fixedWidth(true)")
+  now = a.export(); now_body = a.ev("()=>NewsletterHtmlIO.exportBody(EzApp.editor)")
+  for name, want, how in (('fixed600_v1.html', now, 'export'), ('fixed600_v1_body.html', now_body, 'body')):
+    old = open(os.path.join(fx, name)).read()
+    a.ev("()=>EzApp._.fixedWidth(false)")
+    a.ev("(x)=>NewsletterHtmlIO.importHtml(EzApp.editor, x, {force:true})", old); a.wait(200)
+    got = a.export() if how == 'export' else a.ev("()=>NewsletterHtmlIO.exportBody(EzApp.editor)")
+    check('Paste %s from the first fixed version: switch on, exports the new markup once' % ('Copy HTML' if how == 'export' else 'Copy body'), a.ev("()=>EzApp._.fixedWidth()") is True and got == want and got.count('class="nl-fixed-600"') == 1 and 'nl-fixed-gmail' not in got and 'nl-fixed-page' not in got, got[got.find('<body'):][:300] if got != want else '')
+    css = a.ev("()=>EzApp.editor.getCss()")
+    check('legacy %s paste: no old CSS left behind' % how, 'nl-fixed' not in css and ':has' not in css, css[:300])
+  a.ctx.close()
+
+def t_hspacer_outlook(b, url):
+  a = App(b, url); a.clear(); a.ev("()=>EzApp._.forget()")
+  img = 'https://placehold.co/600x811/png'
+  a.build('<table data-nl="section" data-ez="section" width="100%" height="150" background="' + img + '" style="width:100%;max-width:100%;height:150px;margin:0;padding:0;border-collapse:collapse;border-spacing:0;background-image:url(\'' + img + '\');background-repeat:no-repeat;background-size:cover;table-layout:fixed;">'
+          '<tr><td data-nl="hspacer" data-ez="hspacer" aria-hidden="true" width="296" style="width:296px;font-size:0;line-height:0;mso-line-height-rule:exactly">&nbsp;</td>'
+          '<td valign="top" data-ez="cell" data-probe="content" style="padding:0;margin:0;vertical-align:top;height:811px;">'
+          '<table data-ez="spacer" role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;margin:0;border-collapse:collapse;"><tr height="40"><td height="40" style="mso-line-height-rule:exactly;mso-line-height-alt:40px;height:40px;line-height:40px;font-size:40px;">&nbsp;</td></tr></table>'
+          '<div data-ez="text" style="padding:7px;text-align:center;"><div style="color:#1c368a;font-size:21px;text-align:left;"><b>Title line</b></div><div style="color:#1c368a;text-align:left;">Second line</div></div>'
+          '</td></tr></table>')
+  a.wait(150)
+  h = a.export()
+  mso = '\n'.join(re.findall(r'<!--\[if (?:gte )?mso[^\]]*\]>([\s\S]*?)<!\[endif\]-->', h))
+  sec = h[h.find('data-nl="section"'):]
+  cell = re.search(r'<td[^>]*data-probe="content"[^>]*>', sec).group(0)
+  gap = re.search(r'<td[^>]*data-nl="hspacer"[^>]*>', sec).group(0)
+  check('hspacer row: the content column gets width="304" for Word (600 - 296)', 'width="304"' in cell, cell)
+  check('hspacer row: the spacer keeps width="296" and gains mso-width-alt', 'width="296"' in gap and 'mso-width-alt:4440' in gap.replace(' ', ''), gap)
+  inside = sec[sec.find('data-probe="content"'):]
+  inside = inside[:inside.find('</td>\n                                  </tr>')] if '</td>\n                                  </tr>' in inside else inside
+  boxes = re.findall(r'width="(\d+)"', '\n'.join(re.findall(r'<!--\[if mso\]>([\s\S]*?)<!\[endif\]-->', inside)))
+  check('hspacer row: every Outlook box and text table in the column is 304px, none 600px', boxes and all(int(x) <= 304 for x in boxes), boxes)
+  cls = re.search(r'\b(nl-ow\d+)\b', cell)
+  fl = h[:h.find('<!--[if mso]>')]
+  check('hspacer row: other clients keep sizing the column themselves (width:auto), Outlook gets 304px', cls is not None and re.search(r'\.' + cls.group(1) + r' \{\s*width:auto !important;', fl) is not None and re.search(r'\.' + cls.group(1) + r' \{\s*width:304px !important;', h[h.find('<!--[if mso]>'):]) is not None, cls.group(1) if cls else cell)
+  # the browser layout is the same as before: the column fills what the gap leaves
+  r = a.ev("""(x)=>{const d=new DOMParser().parseFromString(x,'text/html'); return null}""", h)
+  ctx = b.new_context(viewport={'width': 800, 'height': 900}); pg = ctx.new_page(); pg.set_content(h); pg.wait_for_timeout(200)
+  w = pg.evaluate("()=>{const g=document.querySelector('[data-nl=hspacer]').getBoundingClientRect(); const c=document.querySelector('[data-probe=content]').getBoundingClientRect(); return [Math.round(g.width), Math.round(c.left-g.left), Math.round(c.width)]}")
+  check('hspacer row in a browser: the gap keeps its 296px and the content starts right after it', w[0] in (296, 298) and w[1] == w[0] and w[0] + w[2] == 600, w)
+  ctx.close()
+  # Old Outlook preview: the content sits right of the gap
+  a.pg.locator('#nl-outlook').click(); a.wait(1200)
+  ol = a.pg.evaluate("()=>{const d=document.getElementById('nl-outlook-frame').contentDocument; const g=d.querySelector('[data-nl=hspacer]'); const t=[...d.querySelectorAll('font')].find(f=>/Title line/.test(f.textContent)); const z=parseFloat(getComputedStyle(d.documentElement).zoom)||1; const gr=g.getBoundingClientRect(), tr=t.getBoundingClientRect(); const sec=d.querySelector('table[data-nl=section]').getBoundingClientRect(); return {gap: Math.round(parseFloat(getComputedStyle(g).width)), after: tr.left >= gr.right - 1, inside: tr.right <= sec.right + 1, gapShare: Math.round(gr.width / sec.width * 100)}}")
+  check('Old Outlook preview: the gap keeps its 296px and the text starts right of it, inside the section', ol['gap'] == 296 and ol['after'] and ol['inside'] and 48 <= ol['gapShare'] <= 50, ol)
+  a.pg.locator('#nl-outlook').click(); a.wait(200)
+  # round trip: the Word-only width does not stick to the column
+  for n in range(2):
+    a.ev("(x)=>NewsletterHtmlIO.importHtml(EzApp.editor, x, {force:true})", h); a.wait(150)
+    check('hspacer paste round trip %d: export unchanged, column has no width in the editor' % (n + 1), a.export() == h and a.fev("()=>!document.querySelector('[data-probe=content]').hasAttribute('width') && !/mso-width-alt/.test(document.querySelector('[data-nl=hspacer]').getAttribute('style')||'')"))
+  # section height attribute follows its CSS height
+  a.clear(); a.ev("(x)=>EzApp.add(x,{quiet:true})", 'sect100'); a.wait(100)
+  a.ev("()=>EzApp.select(EzApp.frame().contentDocument.querySelector('table[data-nl=section]'))"); a.tab('edit')
+  a.set_field('edit', 'css-height', '10px')
+  check('section height set to 10px: the height attribute follows (was stuck at 150)', a.fev("()=>document.querySelector('table[data-nl=section]').getAttribute('height')") == '10')
+  a.build('<table data-nl="section" data-ez="section" width="100%" height="150" style="width:100%;height:10px;border-collapse:collapse;"><tr><td data-ez="cell"><div data-ez="text">Web version</div></td></tr></table>')
+  ex = a.export()
+  check('export: an old section with height="150" but height:10px writes height="10" for Outlook', re.search(r'<table data-nl="section"[^>]*height="10"', ex) is not None and 'height="150"' not in ex, re.search(r'<table data-nl="section"[^>]*>', ex).group(0))
+  check('hspacer Outlook: no console or page errors', not a.errors, a.errors)
+  a.ctx.close()
 
 def main():
   with sync_playwright() as p:
@@ -1560,6 +1632,8 @@ def main():
     except Exception as e: check('t_sfmc ran without a test crash', False, repr(e)[:800])
     try: t_fixed600(b, url)
     except Exception as e: check('t_fixed600 ran without a test crash', False, repr(e)[:800])
+    try: t_hspacer_outlook(b, url)
+    except Exception as e: check('t_hspacer_outlook ran without a test crash', False, repr(e)[:800])
     try: t_layout(b, url, 'http://127.0.0.1:%d/index.html' % srv.server_address[1])
     except Exception as e: check('t_layout ran without a test crash', False, repr(e)[:800])
     srv.shutdown(); b.close()
