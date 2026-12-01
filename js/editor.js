@@ -1,8 +1,18 @@
-// EzBuilder canvas.
+// EzBuilder canvas (js/editor.js).
 // The email is a normal document inside the iframe. Every color, font, and
 // width is written on the element it belongs to. js/mail.js reads that
 // document and builds the HTML that Salesforce and old Outlook receive.
 // This file does not load a third-party library, a server, or a stylesheet from the network.
+//
+// In order: canvas CSS and the welcome email; style helpers (colors, images,
+// sections, horizontal spacers); adding, cloning and readable ids (text-1);
+// Content position over a picture; the Settings / Edit / Layers panels;
+// canvas handles; drag and drop, keyboard and undo; saving to this browser;
+// the EzApp surface used by js/studio.js and the tests.
+//
+// The other files: js/blocks.js (catalog), js/mail.js (paste and export),
+// js/studio.js (Ctrl+K, Email check), css/app.css (editor chrome),
+// templates/sfmc-template.html (Salesforce wrapper for Copy body).
 (function () {
   var STORE_KEY = 'ezbuilder-canvas';
   var MINE_KEY = 'ezbuilder-my-blocks';
@@ -633,6 +643,7 @@
     else if (cell.nextSibling) row.insertBefore(gap, cell.nextSibling);
     else row.appendChild(gap);
     if (hasPercent) rescale(percentColumns(row), total - n);
+    labelBlocks(gap);
     return gap;
   }
 
@@ -956,6 +967,96 @@
     });
   }
 
+
+  // ---- Readable block ids ---------------------------------------------------
+  // Every new block gets a short id such as text-1 or button-2, so the HTML
+  // is easy to read and to target from CSS or Salesforce. Ids already on a
+  // pasted email, including the random ones from the original editor
+  // (iabe6, is03l), are left alone: a link or a script may already point at
+  // them. This pass never runs on Paste HTML or on a reload.
+
+  function isChromeEl(el) {
+    if (!el || el.nodeType !== 1) return true;
+    if (el.id && /^(ez-|nl-)/.test(el.id)) return true;
+    return !!(el.closest && el.closest('#ez-insert, #ez-insert-label, #ez-badge, #ez-tools, #ez-rte, #ez-hovertag, #ez-size, #ez-pos-box'));
+  }
+
+  // A short kind name taken from the block's role on the canvas.
+  function blockKind(el) {
+    if (!el || el.nodeType !== 1 || isChromeEl(el)) return '';
+    var nl = el.getAttribute('data-nl') || '';
+    var ez = el.getAttribute('data-ez') || '';
+    if (nl === 'section' || ez === 'section') return el.getAttribute('data-nl-pos') === '1' ? 'hero' : 'section';
+    if (nl === 'hspacer' || ez === 'hspacer') return 'hspacer';
+    if (nl === 'social-element') return 'social-icon';
+    if (nl === 'social-icons') return 'social';
+    if (nl === 'icon-text' || ez === 'icon-text') return 'icon-text';
+    if (nl === 'icon') return 'icon';
+    if (ez === 'button' || isButtonTable(el)) return 'button';
+    if (ez === 'spacer') return 'spacer';
+    if (ez === 'divider') return 'divider';
+    if (ez === 'image' || (el.tagName === 'IMG' && nl !== 'icon')) return 'image';
+    if (ez === 'text') return 'text';
+    if (ez === 'cell') return 'column';
+    if (ez === 'block') return 'block';
+    if (el.tagName === 'A' && !el.closest('[data-ez="button"]')) return 'link';
+    return '';
+  }
+
+  function namedBlocks(root) {
+    var nodes = [];
+    if (!root) return nodes;
+    if (blockKind(root)) nodes.push(root);
+    if (root.querySelectorAll) {
+      Array.prototype.forEach.call(root.querySelectorAll('*'), function (el) {
+        if (blockKind(el)) nodes.push(el);
+      });
+    }
+    return nodes;
+  }
+
+  // Map of id → element, for every id already in the email (legacy, custom, ours).
+  function takenIds() {
+    var taken = {};
+    if (!doc) return taken;
+    Array.prototype.forEach.call(doc.querySelectorAll('[id]'), function (el) {
+      if (el.id) taken[el.id] = el;
+    });
+    return taken;
+  }
+
+  function nextBlockId(kind, taken) {
+    var n = 1;
+    var id = kind + '-' + n;
+    while (taken[id]) {
+      n += 1;
+      id = kind + '-' + n;
+    }
+    return id;
+  }
+
+  function giveId(el, taken) {
+    var kind = blockKind(el);
+    if (!kind) return;
+    if (el.id && taken[el.id] === el) return;
+    var id = nextBlockId(kind, taken);
+    el.setAttribute('id', id);
+    taken[id] = el;
+  }
+
+  // Fill in a unique id on every named block in root that does not already
+  // have one. Existing unique ids, including legacy random ones, are kept.
+  function labelBlocks(root, taken) {
+    taken = taken || takenIds();
+    namedBlocks(root).forEach(function (el) { giveId(el, taken); });
+  }
+
+  // A clone would otherwise share ids with the original. Give it new ones.
+  function relabelTree(root) {
+    namedBlocks(root).forEach(function (el) { el.removeAttribute('id'); });
+    labelBlocks(root);
+  }
+
   function add(id, hint, point) {
     if (id === 'email-hspacer') {
       var cell = columnCell(hint);
@@ -986,6 +1087,8 @@
     var social = socialTableOf(root);
     if (social) spaceSocial(social);
     markTree(doc.body);
+    var taken = takenIds();
+    nodes.forEach(function (node) { labelBlocks(node, taken); });
     select(root);
     changed();
     // The Image block opens the image library at once.
@@ -1004,6 +1107,7 @@
     snapshot();
     row.appendChild(node);
     spaceSocial(row.closest('[data-nl="social-icons"]'));
+    labelBlocks(node);
     select(node);
     changed();
     return node;
@@ -1189,6 +1293,7 @@
     copy.removeAttribute('data-ez-moving');
     if (selectedEl.nextSibling) selectedEl.parentElement.insertBefore(copy, selectedEl.nextSibling);
     else selectedEl.parentElement.appendChild(copy);
+    relabelTree(copy);
     if (copy.getAttribute('data-nl') === 'social-element') spaceSocial(socialTableOf(copy));
     select(copy);
     changed();
@@ -2309,6 +2414,7 @@
       if (!gap) {
         gap = gapCell(n, 'px', '');
         parts.row.insertBefore(gap, side[2] ? parts.cell : parts.cell.nextSibling);
+        labelBlocks(gap);
       } else writeGap(gap, { n: n, unit: 'px', bg: readGap(gap).bg });
     });
     if (top > 0) {
@@ -2316,6 +2422,7 @@
       if (!first) {
         first = blockNode('email-spacer');
         parts.cell.insertBefore(first, parts.cell.firstChild);
+        labelBlocks(first);
       }
       applySpacerHeight(first, top, 2000);
       parts.tops.slice(1).forEach(function (t) { t.remove(); });
@@ -5268,7 +5375,9 @@
           editing: function () { return !!editing; },
           save: saveNow,
           addAt: addAfterSelection,
-          fixedWidth: function (on) { if (on == null) return fixedWidth(); setFixedWidth(on); }
+          fixedWidth: function (on) { if (on == null) return fixedWidth(); setFixedWidth(on); },
+          blockKind: blockKind,
+          labelBlocks: labelBlocks
         }
       };
       document.dispatchEvent(new CustomEvent('ez-ready'));

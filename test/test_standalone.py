@@ -1739,6 +1739,59 @@ def t_content_over_picture(b, base):
   check('Content over picture: no console or page errors', not a.errors, a.errors)
   a.ctx.close()
 
+def t_block_ids(b, url):
+  """New blocks get readable unique ids; pasted emails keep the ids they already have."""
+  a = App(b, url); a.clear(); a.ev("()=>EzApp._.forget()")
+  own = "()=>[...document.querySelectorAll('[id]')].filter(e=>!/^(ez-|nl-)/.test(e.id)).map(e=>e.id)"
+  a.ev("(x)=>EzApp.add(x,{quiet:true})", 'text')
+  a.ev("(x)=>EzApp.add(x,{quiet:true})", 'button')
+  a.ev("(x)=>EzApp.add(x,{quiet:true})", 'text')
+  got = a.fev(own)
+  check('new blocks get readable ids: text-1, button-1, text-2', got == ['text-1', 'button-1', 'text-2'], got)
+  check('those ids are valid in HTML and as CSS selectors', all(re.match(r'^[A-Za-z][A-Za-z0-9-]*-[1-9][0-9]*$', i) for i in got) and a.fev("()=>document.getElementById('text-2') && document.querySelector('#button-1')"))
+  h = a.export()
+  check('Copy HTML keeps the ids (text-1, button-1, text-2)', all(x in h for x in ('id="text-1"', 'id="button-1"', 'id="text-2"')))
+  a.ev("()=>{EzApp.select(EzApp.frame().contentDocument.getElementById('text-1')); EzApp._.clone()}")
+  after = a.fev("()=>[...document.querySelectorAll('[data-ez=text]')].map(e=>e.id)")
+  check('clone of text-1 becomes text-3; the original keeps text-1', after == ['text-1', 'text-3', 'text-2'], after)
+  dup = a.fev("""()=>{const m={}; [...document.querySelectorAll('[id]')].forEach(e=>{if(/^(ez-|nl-)/.test(e.id))return; m[e.id]=(m[e.id]||0)+1}); return Object.keys(m).filter(k=>m[k]>1)}""")
+  check('every id in the email is unique after a clone', dup == [], dup)
+  a.ev("()=>{EzApp.select(EzApp.frame().contentDocument.getElementById('button-1')); EzApp._.clone()}")
+  check('clone of button-1 becomes button-2', a.fev("()=>!!document.getElementById('button-2') && document.getElementById('button-1') !== document.getElementById('button-2')"))
+  # reload keeps the ids (same browser storage, same page)
+  h2 = a.export()
+  a.ev("()=>EzApp._.save()")
+  a.pg.reload(); a.pg.wait_for_function('()=>window.EzApp && window.EzApp.column()', timeout=15000); a.wait(300)
+  a.frame = a.pg.locator('#ez-frame').element_handle().content_frame()
+  check('ids stay the same after a reload', a.fev("()=>[...document.querySelectorAll('[data-ez=text]')].map(e=>e.id)") == ['text-1', 'text-3', 'text-2'] and a.fev("()=>!!document.getElementById('button-1') && !!document.getElementById('button-2')"))
+  a.ev("(x)=>NewsletterHtmlIO.importHtml(EzApp.editor,x,{force:true})", h2); a.wait(200)
+  check('Paste HTML of our own export keeps text-1, text-3, button-1 and does not add a second copy', a.fev(own).count('text-1') == 1 and 'text-3' in a.fev(own) and 'button-1' in a.fev(own) and a.export() == h2)
+  # a hero: kinds match the parts
+  a.clear()
+  a.ev("(x)=>EzApp.add(x,{quiet:true})", 'email-hero-over')
+  kinds = a.fev("""()=>[...document.querySelectorAll('[id]')].filter(e=>!/^(ez-|nl-)/.test(e.id)).map(e=>e.id)""")
+  check('Content over picture: hero-1, column-1, spacer-1, text-*, button-1, hspacer-*', kinds[0] == 'hero-1' and 'column-1' in kinds and 'spacer-1' in kinds and 'button-1' in kinds and 'text-1' in kinds and 'hspacer-1' in kinds, kinds)
+  # legacy random ids from an older export stay as they are
+  legacy = ('<!DOCTYPE html><html><head><title>Newsletter</title></head><body>'
+            '<table data-nl="section" data-ez="section" id="is03l" width="100%" style="width:100%"><tr>'
+            '<td data-ez="cell" id="i03yg"><div data-ez="text" id="ievvd">Hello</div></td>'
+            '</tr></table></body></html>')
+  a.ev("(x)=>NewsletterHtmlIO.importHtml(EzApp.editor,x,{force:true})", legacy); a.wait(250)
+  kept = a.fev(own)
+  check('Paste HTML: a legacy random id such as is03l is kept, and no text-N is invented', 'is03l' in kept and 'ievvd' in kept and not any(re.match(r'^(text|button|section)-\d+$', i) for i in kept), kept[:12])
+  a.ev("(x)=>EzApp.add(x,{quiet:true})", 'text')
+  check('a new text added to a legacy email becomes text-1 (it does not overwrite is03l)', a.fev("()=>!!document.getElementById('text-1') && !!document.getElementById('is03l')") and a.fev("()=>document.getElementById('text-1').getAttribute('data-ez')") == 'text')
+  # a custom id typed in Settings is left alone when another block is added
+  a.clear(); a.ev("(x)=>EzApp.add(x,{quiet:true})", 'text')
+  a.ev("()=>EzApp.select(EzApp.frame().contentDocument.getElementById('text-1'))"); a.tab('config')
+  a.set_field('config', 'attr-id', 'welcome-headline')
+  check('Settings > Id accepts a custom id', a.fev("()=>document.querySelector('[data-ez=text]').id") == 'welcome-headline')
+  a.ev("(x)=>EzApp.add(x,{quiet:true})", 'text')
+  check('adding another text leaves the custom id in place and uses text-1 for the new one', a.fev("()=>document.getElementById('welcome-headline') && document.getElementById('text-1') && document.getElementById('welcome-headline') !== document.getElementById('text-1')"))
+  check('block ids: no console or page errors', not a.errors, a.errors)
+  a.ctx.close()
+
+
 def main():
   with sync_playwright() as p:
     b = p.chromium.launch()
@@ -1773,6 +1826,8 @@ def main():
     except Exception as e: check('t_hspacer_outlook ran without a test crash', False, repr(e)[:800])
     try: t_content_over_picture(b, 'http://127.0.0.1:%d/index.html' % srv.server_address[1])
     except Exception as e: check('t_content_over_picture ran without a test crash', False, repr(e)[:800])
+    try: t_block_ids(b, url)
+    except Exception as e: check('t_block_ids ran without a test crash', False, repr(e)[:800])
     try: t_layout(b, url, 'http://127.0.0.1:%d/index.html' % srv.server_address[1])
     except Exception as e: check('t_layout ran without a test crash', False, repr(e)[:800])
     srv.shutdown(); b.close()
