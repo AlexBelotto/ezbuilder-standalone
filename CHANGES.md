@@ -3,7 +3,7 @@
 - **Block ids:** each new block gets a short, unique id that names its role, for example `text-1`, `button-2`, `section-1` or `hero-1` (a Content over picture section). The number counts up per role in that email. Cloning a block gives the copy a new id, so two buttons never share `button-1`. You can still type a custom id in Settings → Id.
 - **Paste HTML of an older email:** ids already on the markup are left alone, including the random ones such as `is03l`. Nothing is added and nothing is rewritten, so a link or a script that pointed at those ids still works. A block you add after the paste gets the next readable id that is not already taken.
 - **README:** `README.md` is a short map of the project: what each file does, how export works, and how the ids are assigned.
-- Tests: `t_block_ids` (14 checks). Full suite still to be confirmed in this change.
+- Tests: `t_block_ids` (14 checks). The first-version Fixed 600px paste check now compares markup with ids stripped, because a new section has `section-1` and the old fixture does not. Full suite 545/545.
 
 # Content over a picture (1 Dec 2026)
 

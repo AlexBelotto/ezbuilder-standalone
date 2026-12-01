@@ -103,6 +103,7 @@ class App:
 
 def diff_keys(a, b): return [k for k in set(a) | set(b) if a.get(k) != b.get(k)]
 def count(s, sub): return s.count(sub)
+def strip_ids(html): return re.sub(r'\s+id="[^"]*"', '', html)
 def mso_counts(h): return (h.count('<!--[if mso]>'), h.count('<!--[if !mso]><!-->'), h.count('<v:rect'), h.count('<v:roundrect'))
 
 def t_startup(b, srv):
@@ -1547,7 +1548,9 @@ def t_fixed600(b, url):
     a.ev("()=>EzApp._.fixedWidth(false)")
     a.ev("(x)=>NewsletterHtmlIO.importHtml(EzApp.editor, x, {force:true})", old); a.wait(200)
     got = a.export() if how == 'export' else a.ev("()=>NewsletterHtmlIO.exportBody(EzApp.editor)")
-    check('Paste %s from the first fixed version: switch on, exports the new markup once' % ('Copy HTML' if how == 'export' else 'Copy body'), a.ev("()=>EzApp._.fixedWidth()") is True and got == want and got.count('class="nl-fixed-600"') == 1 and 'nl-fixed-gmail' not in got and 'nl-fixed-page' not in got, got[got.find('<body'):][:300] if got != want else '')
+    # The v1 fixture has no block ids; a freshly added section now has section-1
+    # and column-1. The markup around those ids should still match.
+    check('Paste %s from the first fixed version: switch on, exports the new markup once' % ('Copy HTML' if how == 'export' else 'Copy body'), a.ev("()=>EzApp._.fixedWidth()") is True and strip_ids(got) == strip_ids(want) and got.count('class="nl-fixed-600"') == 1 and 'nl-fixed-gmail' not in got and 'nl-fixed-page' not in got, got[got.find('<body'):][:400] if strip_ids(got) != strip_ids(want) else '')
     css = a.ev("()=>EzApp.editor.getCss()")
     check('legacy %s paste: no old CSS left behind' % how, 'nl-fixed' not in css and ':has' not in css, css[:300])
   a.ctx.close()
