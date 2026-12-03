@@ -214,7 +214,7 @@
   // pins, helper classes and an email column. Kept in the canvas, the next
   // export adds them again, so each round trip grew the email. They are taken
   // out here and the next export writes them fresh.
-  var OWN_CLASS = /^(?:nl-ow\d+|nl-pct|nl-full|nl-vbg|nl-fx|nl-pos\d+(?:-(?:lock|cell|top|g\d+))?)$/;
+  var OWN_CLASS = /^(?:nl-ow\d+|nl-pct|nl-full|nl-vbg|nl-fx(?:-sec)?|nl-pos\d+(?:-(?:lock|cell|top|g\d+))?)$/;
   var BOX_OPEN = /^\[if mso\]><table role="presentation" align="center" width="\d+"[^>]*><tr><td width="\d+"[^>]*><!\[endif\]$/i;
   var BOX_CLOSE = /^\[if mso\]><\/td><\/tr><\/table><!\[endif\]$/i;
   var VML_OPEN = /^\[if gte mso 9\]><table role="presentation" align="center"[^>]*><tr><td[^>]*><v:rect\b[\s\S]*<v:textbox\b[^>]*><!\[endif\]$/i;
@@ -380,7 +380,14 @@
       else el.removeAttribute('class');
       var style = dropDecl(el.getAttribute('style') || '', 'mso-width-alt');
       // Fixed width wrote this minimum on export (nl-fx). The setting brings it back.
-      if (names.indexOf('nl-fx') !== -1) style = dropDecl(style, 'min-width');
+      if (names.indexOf('nl-fx') !== -1) {
+        style = dropDecl(style, 'min-width');
+        // Top-level sections had max-width:100% taken off so a phone would not
+        // cap them at the screen. Put that default back on paste.
+        if (el.getAttribute('data-nl') === 'section' && styleMap(style)['max-width'] === 'none') {
+          style = replaceDecl(style, 'max-width', '100%');
+        }
+      }
       var pct = slot && fluid ? fluid[slot] : '';
       if (pct === 'auto') {
         // A column beside a horizontal spacer: its pixel width was for Word only.
@@ -414,7 +421,7 @@
     var column = onlyElement(outerCell);
     var columnCell = soleCell(column);
     if (!columnCell || column.getAttribute('role') !== 'presentation' || column.getAttribute('width') !== '600') return;
-    if (!/^width:600px;max-width:600px;border-collapse:collapse/.test(compactStyle(column))) return;
+    if (!/^width:600px;(?:min-width:600px;)?max-width:600px;border-collapse:collapse/.test(compactStyle(column))) return;
     while (columnCell.firstChild) body.insertBefore(columnCell.firstChild, outer);
     removeNode(outer);
   }
@@ -823,7 +830,7 @@
   function fixedColumn(inner) {
     return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;">' +
       '<tr><td align="center">' +
-      '<table role="presentation" class="nl-fixed-600" cellpadding="0" cellspacing="0" border="0" align="center" width="600" style="width:600px;max-width:600px;border-collapse:collapse;">' +
+      '<table role="presentation" class="nl-fixed-600" cellpadding="0" cellspacing="0" border="0" align="center" width="600" style="width:600px;min-width:600px;max-width:600px;border-collapse:collapse;">' +
       '<tr><td>' + inner + '</td></tr>' +
       '</table></td></tr></table>';
   }
@@ -831,7 +838,11 @@
   // Keeps a template's phone rules (max-width:100% on every table) from
   // squeezing the blocks of a fixed email.
   function fixedCss() {
-    return '<style type="text/css">table.nl-fixed-600 table,table.nl-fixed-600 td{max-width:none !important;}</style>';
+    return '<style type="text/css">' +
+      'table.nl-fixed-600{min-width:600px !important;max-width:none !important;}' +
+      'table.nl-fixed-600 table.nl-fx-sec{min-width:600px !important;max-width:none !important;}' +
+      'table.nl-fixed-600 table,table.nl-fixed-600 td{max-width:none !important;}' +
+      '</style>';
   }
 
   function insideFixed(el) {
@@ -1321,9 +1332,52 @@
   // A cell beside a horizontal spacer with no width of its own is treated as
   // 600px, so the Outlook boxes inside it overflow the row and Word squeezes
   // the spacer away. sizeGapRows gives that cell the leftover pixels.
-  // When Fixed 600px width is on, each block also gets min-width at its
-  // desktop size so a phone can still shrink the page, but the layout does
-  // not stack or reflow.
+  // When Fixed 600px width is on, each top-level section gets an inline
+  // min-width:600px and its max-width:100% is cleared, which is what has
+  // worked in Gmail and in Outlook on a phone: the app zooms the email to
+  // the screen and the layout does not stack. Nested blocks still get
+  // min-width at their desktop size (300px in a 1/2 column, and so on).
+
+  // A section sitting in the 600px column, not one nested inside another
+  // section's cell. These are the "1 Section" blocks the user pins by hand.
+  function isTopSection(el) {
+    if (!el || el.tagName !== 'TABLE' || el.getAttribute('data-nl') !== 'section') return false;
+    var node = el.parentElement;
+    while (node) {
+      if (node.tagName === 'TABLE' && node.getAttribute('data-nl') === 'section') return false;
+      node = node.parentElement;
+    }
+    return true;
+  }
+
+  function sectionIsFill(table) {
+    if (table.getAttribute('data-nl-hug') === '1') return false;
+    var width = styleMap(table.getAttribute('style')).width || table.getAttribute('width') || '';
+    if (pxLength(width)) return false;
+    return !width || width === '100%' || percentRatio(width) === 1;
+  }
+
+  // Outlook on a phone honors an inline max-width:100% and will not zoom the
+  // email out, so a 600px picture or a pair of 300px columns scrolls sideways.
+  // Gmail often zooms when it sees any min-width:600px. Putting min-width:600px
+  // on each top-level section, and taking off max-width:100%, is the method
+  // that has worked in both. Width stays 100% so Gmail iOS does not shrink a
+  // pixel-width table to the words and park it on the left.
+  function pinTopSection(table) {
+    var style = table.getAttribute('style') || '';
+    style = replaceDecl(style, 'min-width', '600px');
+    var max = styleMap(style)['max-width'];
+    if (!max || percentRatio(max) === 1) style = replaceDecl(style, 'max-width', 'none');
+    table.setAttribute('style', style);
+    table.setAttribute('class', (elClass(table) + ' nl-fx nl-fx-sec').trim().replace(/\s+/g, ' '));
+  }
+
+  function pinTopSections(root) {
+    Array.prototype.forEach.call(root.querySelectorAll('table[data-nl="section"]'), function (table) {
+      if (isTopSection(table) && sectionIsFill(table) && insideFixed(table)) pinTopSection(table);
+    });
+  }
+
   function outlookSizes(html, editor) {
     var hugs = measureSectionHugs(editor);
     var parsed = new DOMParser().parseFromString('<!DOCTYPE html><html><body><div id="nl-root">' + html + '</div></body></html>', 'text/html');
@@ -1371,7 +1425,14 @@
         job.el.setAttribute('width', '100%');
         job.el.setAttribute('style', pinFull(job.el.getAttribute('style'), job.px));
         if (job.el.tagName === 'TABLE') wrapOutlookBox(job.el, job.px);
-        if (pinnedMin) fluid.push('.' + cls + '{width:100% !important;min-width:' + pinnedMin + ' !important;}');
+        var topSec = fixedEmail && isTopSection(job.el) && sectionIsFill(job.el);
+        if (topSec) pinTopSection(job.el);
+        pinnedMin = explicitMinWidth(job.el.getAttribute('style'));
+        if (topSec) {
+          // Do not emit width:100% !important or max-width:100%: Outlook on a
+          // phone would honor those and scroll sideways instead of zooming out.
+          fluid.push('.' + cls + '{min-width:600px !important;max-width:none !important;}');
+        } else if (pinnedMin) fluid.push('.' + cls + '{width:100% !important;min-width:' + pinnedMin + ' !important;}');
         else fluid.push('.' + cls + '{width:100% !important;min-width:100% !important;}');
       } else {
         job.el.setAttribute('width', String(job.px));
@@ -1391,6 +1452,7 @@
       fluid.push('.' + cls + '{width:auto !important;' + (gapMin ? 'min-width:' + gapMin + ' !important;' : '') + '}');
       fixed.push('.' + cls + '{width:' + job.px + 'px !important;}');
     });
+    if (fixedEmail) pinTopSections(root);
     fitImages(root, editor);
     return { html: root.innerHTML, css: widthCss(fluid, fixed) };
   }

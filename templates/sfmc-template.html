@@ -146,6 +146,13 @@
          marks that email with .nl-fixed-600, and its blocks are left alone here:
          no 100% shrink, no max-width squeeze, so columns stay side by side. */
       .email-shell table.nl-fixed-600.nl-fixed-600 {
+        width: 600px !important;
+        min-width: 600px !important;
+        max-width: none !important;
+        table-layout: auto !important;
+      }
+      .email-shell table.nl-fixed-600 table.nl-fx-sec {
+        min-width: 600px !important;
         max-width: none !important;
         table-layout: auto !important;
       }

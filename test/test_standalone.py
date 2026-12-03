@@ -1461,13 +1461,26 @@ def t_fixed600(b, url):
   flat = h.replace(' ', '')
   col = re.search(r'<table[^>]*class="nl-fixed-600"[^>]*>', h)
   check('Copy HTML: the 600px column carries the nl-fixed-600 marker', col is not None and 'width="600"' in col.group(0), col.group(0) if col else h[:400])
+  check('Copy HTML: the 600px column also has min-width:600px', col is not None and 'min-width:600px' in col.group(0).replace(' ', ''), col.group(0) if col else '')
+  # Top-level 1-sections (not a section nested in another) get an inline
+  # min-width:600px and lose max-width:100%, which is what has worked in
+  # Outlook on a phone. Class nl-fx-sec marks those sections for Paste HTML
+  # and for the Salesforce template.
+  pinned = re.findall(r'<table\b[^>]*\bnl-fx-sec\b[^>]*>', h)
+  check('Copy HTML: every top-level 1-section is marked nl-fx-sec and has inline min-width:600px', bool(pinned) and all('min-width:600px' in t.replace(' ', '') for t in pinned), pinned)
+  check('Copy HTML: those 1-sections have max-width:none, not max-width:100%', bool(pinned) and all('max-width:none' in t.replace(' ', '') and 'max-width:100%' not in t.replace(' ', '') for t in pinned), pinned)
   mins = re.findall(r'class="[^"]*\bnl-fx\b[^"]*"[^>]*style="[^"]*min-width:(\d+)px', h)
   check('Copy HTML: every block container keeps its desktop pixels as min-width (600px, 300px in a 1/2 column)', mins.count('600') >= 4 and mins.count('300') >= 2, mins)
   rules = dict(re.findall(r'\.(nl-ow\d+) \{([^}]*)\}', h[:h.find('<!--[if mso]>')]))
   fx_cls = re.findall(r'class="[^"]*\bnl-fx\b[^"]*\b(nl-ow\d+)\b', h)
   check('Copy HTML: the non-Outlook .nl-owN rules keep that min-width (no min-width:100% override)', fx_cls and all('min-width:' in rules.get(c, '') and 'min-width:100%' not in rules.get(c, '') for c in fx_cls), [(c, rules.get(c)) for c in fx_cls[:4]])
+  sec_ow = []
+  for tag in pinned:
+    m = re.search(r'\b(nl-ow\d+)\b', tag)
+    if m: sec_ow.append(m.group(1))
+  check('Copy HTML: top-level section rules do not emit width:100% !important or max-width:100%', sec_ow and all('width:100%' not in rules.get(c, '') and 'max-width:100%' not in rules.get(c, '') and 'min-width:600px' in rules.get(c, '').replace(' ', '') and 'max-width:none' in rules.get(c, '').replace(' ', '') for c in sec_ow), [(c, rules.get(c)) for c in sec_ow])
   check('Copy HTML: normal viewport, no body min-width, no Gmail line, no page shell, no :has()', 'content="width=device-width, initial-scale=1.0"' in h and not re.search(r'<body[^>]*min-width', h) and not any(x in h for x in ('nl-fixed-gmail', 'nl-fixed-page', 'nl-fixed-cell', ':has(', 'content="width=600"')))
-  check('Copy body: has the marker and the small rule that keeps template phone rules off the blocks', 'class="nl-fixed-600"' in body and 'table.nl-fixed-600 table' in body and ':has(' not in body)
+  check('Copy body: has the marker and the small rule that keeps template phone rules off the blocks', 'class="nl-fixed-600"' in body and 'table.nl-fixed-600 table' in body and 'nl-fx-sec' in body and ':has(' not in body)
   # editor phone previews keep 600px
   for dev, w in (('Mobile portrait', 375), ('Mobile landscape', 480)):
     a.ev("(d)=>EzApp.setDevice(d)", dev); a.wait(250)
@@ -1517,13 +1530,15 @@ def t_fixed600(b, url):
   path = os.path.join(ROOT, 'templates', 'sfmc-template.html')
   tpl = open(path, encoding='utf-8').read()
   slot = re.search(r'<div data-type="slot" data-key="bodycontent"[^>]*></div>', tpl).group(0)
-  check('SFMC template leaves .nl-fixed-600 blocks alone on phones (and has no :has())', 'table.nl-fixed-600.nl-fixed-600' in tpl and 'table.nl-fixed-600 table' in tpl and ':has(' not in tpl)
+  check('SFMC template leaves .nl-fixed-600 blocks alone on phones (and has no :has())', 'table.nl-fixed-600.nl-fixed-600' in tpl and 'min-width: 600px !important' in tpl and 'table.nl-fx-sec' in tpl and ':has(' not in tpl)
   def wrap(bd):
     return tpl.replace(slot, '<table cellpadding="0" cellspacing="0" width="100%" role="presentation" style="min-width: 100%;" class="stylingblock-content-wrapper"><tr><td class="stylingblock-content-wrapper camarker-inner">' + bd + '</td></tr></table>')
   M = """()=>{const s=document.querySelector('.email-shell'); const f=document.querySelector('table.nl-fixed-600');
     const sec=[...document.querySelectorAll('table[data-nl=section]')].find(t=>t.rows[0] && t.rows[0].cells.length===2);
     const cells=sec ? [...sec.rows[0].cells].map(c=>{const r=c.getBoundingClientRect(); return {l:Math.round(r.left), t:Math.round(r.top), w:Math.round(r.width)}}) : [];
-    return {vw: innerWidth, shell: s ? Math.round(s.getBoundingClientRect().width) : null, fixed: !!f, cells: cells, scroll: document.documentElement.scrollWidth}}"""
+    const tops=[...document.querySelectorAll('table[data-nl=section]')].filter(t=>!t.parentElement.closest('table[data-nl=section]'));
+    return {vw: innerWidth, shell: s ? Math.round(s.getBoundingClientRect().width) : null, fixed: !!f, cells: cells, scroll: document.documentElement.scrollWidth,
+      sections: tops.map(t=>({w:Math.round(t.getBoundingClientRect().width), style:t.getAttribute('style')||''}))}}"""
   for label, page, fixed in (('SFMC + Copy body (on)', wrap(body), True), ('SFMC + Copy body (off)', wrap(off_body), False), ('Copy HTML (on)', h, True)):
     ctx = b.new_context(viewport={'width': 375, 'height': 800}); pg = ctx.new_page(); errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
@@ -1532,6 +1547,9 @@ def t_fixed600(b, url):
     c = r['cells']
     if fixed:
       check('%s at 375px: the two columns stay side by side at 300px each' % label, len(c) == 2 and c[0]['t'] == c[1]['t'] and c[1]['l'] >= c[0]['l'] + 299 and c[0]['w'] == 300 and c[1]['w'] == 300, r)
+      secs = r.get('sections') or []
+      check('%s at 375px: every top-level 1-section is 600px wide (fixed layout)' % label, bool(secs) and all(x['w'] == 600 for x in secs) and all('min-width:600px' in x['style'].replace(' ', '') for x in secs), r)
+      check('%s at 375px: the document is a 600px layout (scrolls or is 600px)' % label, r['scroll'] >= 600, r)
       if label.startswith('SFMC'): check('%s: the page shell still fits the 375px screen (the mail app zooms the content)' % label, r['shell'] == 375, r)
     else:
       check('%s at 375px: responsive as before (375px, no sideways scroll)' % label, not r['fixed'] and r['shell'] == 375 and r['scroll'] <= 375, r)

@@ -1,3 +1,11 @@
+# Fixed 600px: min-width on each 1-section (3 Dec 2026)
+
+- **Outlook on a phone:** Fixed 600px width was shrinking correctly in Gmail, but Outlook on iOS and Android still scrolled sideways. The 600px wrapper and the per-block min-width pins were not enough: each top-level 1-section still had inline `max-width:100%`, and the fluid `.nl-owN` rules still said `width:100% !important`. Outlook on a phone honors those and will not zoom the email out, so a 600px picture or a pair of 300px columns overflows the screen.
+- **What we do now (the method that has worked by hand):** when Fixed 600px is on, every top-level 1-section (a `table[data-nl=section]` that is not nested in another section) gets inline `min-width:600px`, and its `max-width:100%` is cleared (`max-width:none`). Width stays `100%` so Gmail on iOS does not shrink a pixel-width table to the words and park it on the left. The 600px wrapper also gets `min-width:600px`. Those sections are marked `nl-fx-sec` so Paste HTML can take the pins back off (and restore `max-width:100%`). Fluid mode (the switch off) is unchanged.
+- **Style rules:** the non-Outlook `.nl-owN` rule for a pinned 1-section is only `min-width:600px` and `max-width:none` — no `width:100% !important`. The small fixed-email style block, and the Salesforce template's phone exemption, reinforce the same pins on `.nl-fixed-600` and `.nl-fx-sec` so a template's `min-width:0` / `max-width:100%` rules cannot undo them. Nested sections are not forced to 600px.
+- **Salesforce:** emails already in Marketing Cloud need a fresh Copy body / Copy HTML (or a hand edit of each 1-section). Updating only the template is not enough for Outlook on a phone, which often ignores the style tag and reads the inline styles.
+- Tests: `t_fixed600` now checks the inline pins and, at 375px in Chromium, that every top-level 1-section is 600px wide. Full suite 553/553. Not verified in the real Outlook iOS/Android apps.
+
 # Readable block ids, and a map of the code (1 Dec 2026)
 
 - **Block ids:** each new block gets a short, unique id that names its role, for example `text-1`, `button-2`, `section-1` or `hero-1` (a Content over picture section). The number counts up per role in that email. Cloning a block gives the copy a new id, so two buttons never share `button-1`. You can still type a custom id in Settings → Id.
