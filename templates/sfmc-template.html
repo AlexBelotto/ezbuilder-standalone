@@ -160,6 +160,15 @@
       .email-shell table.nl-fixed-600 td {
         max-width: none !important;
       }
+      /* Content Builder's own table around the HTML block. Auto layout lets it grow
+         to a fixed email's 600px, so the whole email stays one 600px box that the
+         mail app zooms to the screen. With fixed layout it stayed at screen width,
+         the 600px email spilled out of it, and Outlook on a phone scrolled sideways.
+         A responsive email already fits the screen, so it is not affected. */
+      .email-shell table.stylingblock-content-wrapper.stylingblock-content-wrapper {
+        table-layout: auto !important;
+        max-width: none !important;
+      }
     }
   </style>
 </head>

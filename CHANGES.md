@@ -1,3 +1,11 @@
+# Fixed 600px: the whole email is one 600px box on a phone (3 Dec 2026, second fix)
+
+- **Why Outlook on a phone still scrolled:** measured in Chromium at 375px inside the Salesforce template, the 600px email spilled out of boxes that stayed at screen width: our own fluid `width:100%` table around the 600px column, and Content Builder's block table (`stylingblock-content-wrapper`), which the template's phone rule `.email-shell table[width="100%"] { table-layout: fixed !important; }` kept at 375px. The email that zooms correctly (made with the earlier EzBuilder) has no fluid wrapper and its template has no `table-layout:fixed` rule, so every box around it grows to 600px and the app zooms one 600px email.
+- **Export:** the fixed column is now a bare centered 600px table (no 100% table around it). Top-level 1-sections use the earlier EzBuilder's pattern: `width:100%; max-width:100%; min-width:600px; table-layout:fixed`, and their non-Outlook rule is `width:100% !important; min-width:600px !important`. The fixed-email style block also sets `table-layout:auto` on Content Builder's block table, so this works with a template that was pasted before this change. No class is repeated on a section any more.
+- **Template:** the phone rules add the same `table-layout:auto` for Content Builder's block table. Optional for emails exported from now on (they carry the rule themselves).
+- **Paste HTML:** a bare fixed column and these sections round-trip as before; 0d30845 exports still paste.
+- Tests: full suite 566/566 (new: no fluid wrapper, section pattern, block table rule, shell and Salesforce block table grow to 600px at 375px, also with the previous template). Not verified in the real Outlook iOS/Android apps.
+
 # Fixed 600px: min-width on each 1-section (3 Dec 2026)
 
 - **Outlook on a phone:** Fixed 600px width was shrinking correctly in Gmail, but Outlook on iOS and Android still scrolled sideways. The 600px wrapper and the per-block min-width pins were not enough: each top-level 1-section still had inline `max-width:100%`, and the fluid `.nl-owN` rules still said `width:100% !important`. Outlook on a phone honors those and will not zoom the email out, so a 600px picture or a pair of 300px columns overflows the screen.

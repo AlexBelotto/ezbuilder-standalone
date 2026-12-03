@@ -241,6 +241,7 @@
       .replace(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*\s*\}/g, function (block) { return /\.nl-pos\d/.test(block) ? '' : block; })
       .replace(/\.nl-(?:ow\d+|vbg)\s*\{[^}]*\}/g, '')
       .replace(/[^{}]*\.nl-fixed-[\w-]+[^{}]*\{[^}]*\}/g, '')
+      .replace(/[^{}]*\.stylingblock-content-wrapper\.stylingblock-content-wrapper[^{}]*\{[^}]*\}/g, '')
       .replace(/[vo]\\:\*\s*\{[^}]*\}/g, '')
       .replace(/^\s+$/gm, '')
       .trim();
@@ -387,6 +388,13 @@
         if (el.getAttribute('data-nl') === 'section' && styleMap(style)['max-width'] === 'none') {
           style = replaceDecl(style, 'max-width', '100%');
         }
+        // Since the pixel pin, a top-level section is width:600px (attribute 600)
+        // and max-width:600px. It was a full-width section in the editor.
+        if (el.getAttribute('data-nl') === 'section' && names.indexOf('nl-fx-sec') !== -1) {
+          style = replaceDecl(style, 'width', '100%');
+          style = replaceDecl(style, 'max-width', '100%');
+          el.setAttribute('width', '100%');
+        }
       }
       var pct = slot && fluid ? fluid[slot] : '';
       if (pct === 'auto') {
@@ -415,6 +423,14 @@
   function undoEmailColumn(body) {
     if (undoFixedColumn(body)) return;
     var outer = onlyElementIgnoringComments(body);
+    // A fixed email's bare 600px column (fixedColumn).
+    if (outer && outer.tagName === 'TABLE' && /(?:^|\s)nl-fixed-600(?:\s|$)/.test(outer.getAttribute('class') || '')) {
+      var fixedCell = soleCell(outer);
+      if (!fixedCell) return;
+      while (fixedCell.firstChild) body.insertBefore(fixedCell.firstChild, outer);
+      removeNode(outer);
+      return;
+    }
     var outerCell = soleCell(outer);
     if (!outerCell || outer.getAttribute('role') !== 'presentation' || outer.getAttribute('width') !== '100%') return;
     if (compactStyle(outer).replace(/;?min-width:100%/, '') !== 'width:100%;border-collapse:collapse') return;
@@ -825,23 +841,31 @@
     return /(?:^|;)\s*min-width\s*:\s*600px\s*(?:!important\s*)?(?:;|$)/i.test(String(style || ''));
   }
 
-  // Same shell as emailColumn. The class marks a fixed email for Paste HTML and
-  // for the Salesforce template, whose phone rules must leave it alone.
+  // The 600px column of a fixed email. Unlike emailColumn there is no 100%
+  // table around it: on a phone a fluid wrapper stays at screen width while the
+  // 600px column spills out of it, and Outlook on a phone scrolls that sideways
+  // instead of zooming the email out. A bare 600px column, like hand-made
+  // emails that zoom correctly, makes the whole message one 600px box.
+  // The class marks a fixed email for Paste HTML and for the Salesforce
+  // template, whose phone rules must leave it alone.
   function fixedColumn(inner) {
-    return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;">' +
-      '<tr><td align="center">' +
-      '<table role="presentation" class="nl-fixed-600" cellpadding="0" cellspacing="0" border="0" align="center" width="600" style="width:600px;min-width:600px;max-width:600px;border-collapse:collapse;">' +
+    return '<table role="presentation" class="nl-fixed-600" cellpadding="0" cellspacing="0" border="0" align="center" width="600" style="width:600px;min-width:600px;max-width:600px;margin:0 auto;border-collapse:collapse;">' +
       '<tr><td>' + inner + '</td></tr>' +
-      '</table></td></tr></table>';
+      '</table>';
   }
 
   // Keeps a template's phone rules (max-width:100% on every table) from
-  // squeezing the blocks of a fixed email.
+  // squeezing the blocks of a fixed email. The last rule is for the table
+  // Content Builder puts around an HTML block: a phone rule in our older
+  // Salesforce template made it table-layout:fixed, so it stayed at screen
+  // width and the 600px email spilled out of it (sideways scroll in Outlook).
+  // With auto layout it grows to 600px and the app zooms the email instead.
   function fixedCss() {
     return '<style type="text/css">' +
-      'table.nl-fixed-600{min-width:600px !important;max-width:none !important;}' +
+      'table.nl-fixed-600{width:600px !important;min-width:600px !important;max-width:none !important;}' +
       'table.nl-fixed-600 table.nl-fx-sec{min-width:600px !important;max-width:none !important;}' +
       'table.nl-fixed-600 table,table.nl-fixed-600 td{max-width:none !important;}' +
+      'table.stylingblock-content-wrapper.stylingblock-content-wrapper{table-layout:auto !important;max-width:none !important;}' +
       '</style>';
   }
 
@@ -1364,12 +1388,19 @@
   // that has worked in both. Width stays 100% so Gmail iOS does not shrink a
   // pixel-width table to the words and park it on the left.
   function pinTopSection(table) {
+    if (/(?:^|\s)nl-fx-sec(?:\s|$)/.test(elClass(table))) return;
+    // Same as the sections of the earlier EzBuilder that zoom correctly in
+    // Outlook on a phone: width:100%, max-width:100%, min-width:600px and
+    // table-layout:fixed. min-width wins over max-width, so it stays 600px.
     var style = table.getAttribute('style') || '';
-    style = replaceDecl(style, 'min-width', '600px');
-    var max = styleMap(style)['max-width'];
-    if (!max || percentRatio(max) === 1) style = replaceDecl(style, 'max-width', 'none');
+    style = replaceDecl(style, 'width', '100%');
+    style = replaceDecl(style, 'max-width', '100%');
+    style = replaceDecl(style, 'min-width', FIXED_WIDTH + 'px');
+    style = replaceDecl(style, 'table-layout', 'fixed');
     table.setAttribute('style', style);
-    table.setAttribute('class', (elClass(table) + ' nl-fx nl-fx-sec').trim().replace(/\s+/g, ' '));
+    table.setAttribute('width', '100%');
+    var names = elClass(table).split(/\s+/).filter(function (name) { return name && name !== 'nl-fx'; });
+    table.setAttribute('class', names.concat(['nl-fx', 'nl-fx-sec']).join(' '));
   }
 
   function pinTopSections(root) {
@@ -1429,9 +1460,8 @@
         if (topSec) pinTopSection(job.el);
         pinnedMin = explicitMinWidth(job.el.getAttribute('style'));
         if (topSec) {
-          // Do not emit width:100% !important or max-width:100%: Outlook on a
-          // phone would honor those and scroll sideways instead of zooming out.
-          fluid.push('.' + cls + '{min-width:600px !important;max-width:none !important;}');
+          // The earlier EzBuilder's rule for these sections, word for word.
+          fluid.push('.' + cls + '{width:100% !important;min-width:600px !important;}');
         } else if (pinnedMin) fluid.push('.' + cls + '{width:100% !important;min-width:' + pinnedMin + ' !important;}');
         else fluid.push('.' + cls + '{width:100% !important;min-width:100% !important;}');
       } else {

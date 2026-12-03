@@ -1468,7 +1468,12 @@ def t_fixed600(b, url):
   # and for the Salesforce template.
   pinned = re.findall(r'<table\b[^>]*\bnl-fx-sec\b[^>]*>', h)
   check('Copy HTML: every top-level 1-section is marked nl-fx-sec and has inline min-width:600px', bool(pinned) and all('min-width:600px' in t.replace(' ', '') for t in pinned), pinned)
-  check('Copy HTML: those 1-sections have max-width:none, not max-width:100%', bool(pinned) and all('max-width:none' in t.replace(' ', '') and 'max-width:100%' not in t.replace(' ', '') for t in pinned), pinned)
+  # Since t83u/t84u: the earlier EzBuilder's section pattern, which zooms in Outlook on a phone.
+  check('Copy HTML: those 1-sections match the earlier pattern (width 100%, max-width 100%, min-width 600px, table-layout fixed)', bool(pinned) and all('width="100%"' in t and all(x in t.replace(' ', '') for x in ('width:100%', 'max-width:100%', 'min-width:600px', 'table-layout:fixed')) for t in pinned), pinned)
+  check('Copy HTML: no class repeated on a pinned 1-section', all(len(c.split()) == len(set(c.split())) for c in re.findall(r'class="([^"]*nl-fx-sec[^"]*)"', h)))
+  check('Copy HTML: no fluid 100% table around the fixed 600px column', not re.search(r'<table[^>]*width="100%"[^>]*>\s*(?:<tbody>\s*)?<tr>\s*<td[^>]*>\s*<table[^>]*nl-fixed-600', h))
+  check('Copy body: the fixed column is the outermost table (bare, like hand-made emails)', 'nl-fixed-600' in (re.search(r'<table\b[^>]*>', re.sub(r'<!--[\s\S]*?-->', '', body)) or re.search('x', 'x')).group(0))
+  check('Copy body: lets the Salesforce block wrapper grow to 600px (table-layout:auto)', 'table.stylingblock-content-wrapper.stylingblock-content-wrapper' in body.replace('\n', '') and 'table-layout:auto' in body.replace(' ', ''))
   mins = re.findall(r'class="[^"]*\bnl-fx\b[^"]*"[^>]*style="[^"]*min-width:(\d+)px', h)
   check('Copy HTML: every block container keeps its desktop pixels as min-width (600px, 300px in a 1/2 column)', mins.count('600') >= 4 and mins.count('300') >= 2, mins)
   rules = dict(re.findall(r'\.(nl-ow\d+) \{([^}]*)\}', h[:h.find('<!--[if mso]>')]))
@@ -1478,7 +1483,7 @@ def t_fixed600(b, url):
   for tag in pinned:
     m = re.search(r'\b(nl-ow\d+)\b', tag)
     if m: sec_ow.append(m.group(1))
-  check('Copy HTML: top-level section rules do not emit width:100% !important or max-width:100%', sec_ow and all('width:100%' not in rules.get(c, '') and 'max-width:100%' not in rules.get(c, '') and 'min-width:600px' in rules.get(c, '').replace(' ', '') and 'max-width:none' in rules.get(c, '').replace(' ', '') for c in sec_ow), [(c, rules.get(c)) for c in sec_ow])
+  check('Copy HTML: top-level section rules are the earlier ones: width:100% !important; min-width:600px !important', sec_ow and all(re.sub(r'\s', '', rules.get(c, '')) == 'width:100%!important;min-width:600px!important;' for c in sec_ow), [(c, rules.get(c)) for c in sec_ow])
   check('Copy HTML: normal viewport, no body min-width, no Gmail line, no page shell, no :has()', 'content="width=device-width, initial-scale=1.0"' in h and not re.search(r'<body[^>]*min-width', h) and not any(x in h for x in ('nl-fixed-gmail', 'nl-fixed-page', 'nl-fixed-cell', ':has(', 'content="width=600"')))
   check('Copy body: has the marker and the small rule that keeps template phone rules off the blocks', 'class="nl-fixed-600"' in body and 'table.nl-fixed-600 table' in body and 'nl-fx-sec' in body and ':has(' not in body)
   # editor phone previews keep 600px
@@ -1539,7 +1544,11 @@ def t_fixed600(b, url):
     const tops=[...document.querySelectorAll('table[data-nl=section]')].filter(t=>!t.parentElement.closest('table[data-nl=section]'));
     return {vw: innerWidth, shell: s ? Math.round(s.getBoundingClientRect().width) : null, fixed: !!f, cells: cells, scroll: document.documentElement.scrollWidth,
       sections: tops.map(t=>({w:Math.round(t.getBoundingClientRect().width), style:t.getAttribute('style')||''}))}}"""
-  for label, page, fixed in (('SFMC + Copy body (on)', wrap(body), True), ('SFMC + Copy body (off)', wrap(off_body), False), ('Copy HTML (on)', h, True)):
+  # The Salesforce template the user already pasted (before the block-wrapper rule) must work too.
+  old_tpl = re.sub(r'/\* Content Builder.s own table around the HTML block[\s\S]*?max-width: none !important;\s*\}\n', '', tpl)
+  check('test setup: old template copy has no block-wrapper rule', old_tpl != tpl and 'stylingblock-content-wrapper.stylingblock-content-wrapper' not in old_tpl)
+  def wrap_old(bd): return wrap(bd).replace(tpl[:tpl.find('</head>')], old_tpl[:old_tpl.find('</head>')])
+  for label, page, fixed in (('SFMC + Copy body (on)', wrap(body), True), ('SFMC (template not re-pasted) + Copy body (on)', wrap_old(body), True), ('SFMC + Copy body (off)', wrap(off_body), False), ('Copy HTML (on)', h, True)):
     ctx = b.new_context(viewport={'width': 375, 'height': 800}); pg = ctx.new_page(); errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
     pg.set_content(page); pg.wait_for_timeout(300)
@@ -1550,7 +1559,10 @@ def t_fixed600(b, url):
       secs = r.get('sections') or []
       check('%s at 375px: every top-level 1-section is 600px wide (fixed layout)' % label, bool(secs) and all(x['w'] == 600 for x in secs) and all('min-width:600px' in x['style'].replace(' ', '') for x in secs), r)
       check('%s at 375px: the document is a 600px layout (scrolls or is 600px)' % label, r['scroll'] >= 600, r)
-      if label.startswith('SFMC'): check('%s: the page shell still fits the 375px screen (the mail app zooms the content)' % label, r['shell'] == 375, r)
+      # Every wrapper grows to 600px, so the email is one 600px box for the app to zoom,
+      # not 600px content spilling out of a 375px box (Outlook on a phone scrolled that).
+      if label.startswith('SFMC'): check('%s: the page shell grows to 600px with the email (nothing spills out of a narrower box)' % label, r['shell'] == 600, r)
+      check('%s at 375px: nothing wider than 600px' % label, r['scroll'] == 600, r)
     else:
       check('%s at 375px: responsive as before (375px, no sideways scroll)' % label, not r['fixed'] and r['shell'] == 375 and r['scroll'] <= 375, r)
     check('%s: no page errors' % label, not errs, errs)
