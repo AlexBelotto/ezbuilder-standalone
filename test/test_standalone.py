@@ -1824,6 +1824,65 @@ def t_block_ids(b, url):
   check('block ids: no console or page errors', not a.errors, a.errors)
   a.ctx.close()
 
+def t_responsive(b, url):
+  # Layout across screen sizes: nothing clipped or overlapping, every control still reachable,
+  # 1440p (2560 wide) unchanged, 4K scaled up, panels become a drawer on narrow windows.
+  SIZES = [(1280, 720), (1366, 768), (1440, 900), (1536, 864), (1920, 1080), (2560, 1440), (3840, 2160), (1024, 768), (800, 600)]
+  METRIC = """()=>{const box=s=>{const e=document.querySelector(s); if(!e) return null; const r=e.getBoundingClientRect(); return {l:r.left,r:r.right,t:r.top,b:r.bottom,w:r.width,h:r.height}};
+    const els=[...document.querySelectorAll('#nl-toolbar > *, #ez-options button, #ez-devices button, #ez-views button')].filter(e=>{const r=e.getBoundingClientRect(); return r.width&&r.height});
+    const rs=els.map(e=>e.getBoundingClientRect()); const bad=[];
+    for(let i=0;i<rs.length;i++) for(let j=i+1;j<rs.length;j++){const A=rs[i],B=rs[j]; if(A.left<B.right-1&&B.left<A.right-1&&A.top<B.bottom-1&&B.top<A.bottom-1&&!els[i].contains(els[j])&&!els[j].contains(els[i])) bad.push((els[i].id||els[i].className)+' x '+(els[j].id||els[j].className));}
+    return {doc: document.documentElement.scrollWidth, docH: document.documentElement.scrollHeight, vw: innerWidth, vh: innerHeight, bad: bad, tool: box('#nl-toolbar'), canvas: box('#ez-canvas-wrap'), crumbs: box('#ez-crumbs'), views: box('#ez-views-body'), tabs: box('#ez-views'), opts: box('#ez-options'), u: getComputedStyle(document.documentElement).getPropertyValue('--ez-u')}}"""
+  for w, h in SIZES:
+    a = App(b, url, w=w, h=h)
+    a.clear(); [a.ev("(x)=>EzApp.add(x,{quiet:true})", x) for x in ('email-logo', 'email-hero', 'email-cta', 'email-footer')]; a.wait(150)
+    r = a.ev(METRIC)
+    narrow = w <= 900
+    check('responsive %dx%d: no page overflow, no overlapping controls' % (w, h), r['doc'] <= r['vw'] and r['docH'] <= r['vh'] + 1 and not r['bad'], (r['doc'], r['docH'], r['bad']))
+    check('responsive %dx%d: canvas and crumbs sit inside the window' % (w, h), r['canvas']['b'] <= r['crumbs']['t'] + 1 and r['crumbs']['b'] <= r['vh'] + 1 and r['canvas']['r'] <= r['vw'] + 1, r)
+    if not narrow:
+      check('responsive %dx%d: side panel beside the canvas, not over it' % (w, h), r['canvas']['r'] <= r['views']['l'] + 1 and r['views']['r'] <= r['vw'] + 1, r)
+    # every top bar button can be reached (visible, or scrollable into view on a narrow bar)
+    ids = a.ev("()=>[...document.querySelectorAll('#nl-toolbar button, #ez-options button, #ez-devices button, #ez-views button')].map(b=>b.id||b.title)")
+    check('responsive %dx%d: all top bar and tool buttons exist' % (w, h), len(ids) == 27, len(ids))
+    # a narrow toolbar scrolls sideways: the last button can be scrolled to
+    a.ev("()=>document.getElementById('nl-theme').scrollIntoView({inline:'center'})")
+    tr = a.ev("()=>{const e=document.getElementById('nl-theme').getBoundingClientRect(); return [e.left, e.right, innerWidth]}")
+    check('responsive %dx%d: Dark mode button can be brought on screen' % (w, h), tr[0] >= -1 and tr[1] <= tr[2] + 1, tr)
+    if narrow:
+      check('responsive %dx%d: panel drawer starts closed' % (w, h), a.ev("()=>EzApp._.panel()") is False)
+      a.pg.click('#ez-tab-config'); a.wait(300)
+      v = a.ev("()=>{const e=document.getElementById('ez-views-body').getBoundingClientRect(); return [e.left, e.right, innerWidth, document.getElementById('ez-panel-config').hidden]}")
+      check('responsive %dx%d: a tab opens the drawer inside the window' % (w, h), v[3] is False and v[0] >= 0 and v[1] <= v[2] + 1, v)
+      a.pg.click('#ez-tab-config'); a.wait(300)
+      check('responsive %dx%d: the same tab closes the drawer' % (w, h), a.ev("()=>EzApp._.panel()") is False)
+      a.pg.click('#ez-tab-blocks'); a.wait(250)
+      a.frame.locator('body').click(position={'x': 5, 'y': 5}); a.wait(250)
+      check('responsive %dx%d: a click on the email closes the drawer' % (w, h), a.ev("()=>EzApp._.panel()") is False)
+    # Paste HTML dialog fits the window and scrolls inside
+    a.pg.click('#nl-paste'); a.wait(250)
+    m = a.ev("()=>{const d=document.querySelector('.ez-mdl-dialog').getBoundingClientRect(); return [d.left,d.top,d.right,d.bottom,innerWidth,innerHeight]}")
+    check('responsive %dx%d: Paste HTML dialog fits inside the window' % (w, h), m[0] >= 0 and m[1] >= 0 and m[2] <= m[4] + 1 and m[3] <= m[5] + 1, m)
+    a.pg.click('#ez-modal-x'); a.wait(100)
+    if (w, h) == (2560, 1440):
+      check('responsive 2560x1440: unchanged look (280px panel, 55px top bar)', abs(r['views']['w'] - 280) < 1 and abs(r['tool']['h'] - 55) <= 2, r)
+    if (w, h) == (3840, 2160):
+      check('responsive 3840x2160: interface scaled up 1.5x (panel 420px)', abs(r['views']['w'] - 420) < 2, r['views'])
+    if (w, h) in ((1280, 720), (1366, 768)):
+      check('responsive %dx%d: the top bar fits on one row' % (w, h), r['tool']['h'] < 70, r['tool'])
+    check('responsive %dx%d: no errors' % (w, h), not a.errors, a.errors)
+    a.ctx.close()
+  # Old Outlook preview: beside the canvas on laptops, floating over it on small windows
+  for w, h, floating in ((1440, 900, False), (1100, 800, True)):
+    a = App(b, url, w=w, h=h)
+    a.pg.click('#nl-outlook'); a.wait(400)
+    p = a.ev("()=>{const e=document.getElementById('nl-outlook-pane'); const r=e.getBoundingClientRect(); return {pos:getComputedStyle(e).position, l:r.left, r:r.right, t:r.top, b:r.bottom, vw:innerWidth, cw:document.getElementById('ez-canvas-wrap').getBoundingClientRect().width}}")
+    check('responsive %dx%d: Old Outlook pane stays on screen' % (w, h), p['r'] <= p['vw'] + 1 and p['l'] >= 0, p)
+    check('responsive %dx%d: Old Outlook pane is %s' % (w, h, 'floating' if floating else 'docked'), (p['pos'] == 'absolute') == floating, p)
+    check('responsive %dx%d: the canvas keeps room for the 600px email' % (w, h), p['cw'] >= 600 or floating, p)
+    a.pg.click('#nl-outlook-close'); a.wait(150)
+    a.ctx.close()
+
 
 def main():
   with sync_playwright() as p:
@@ -1863,6 +1922,8 @@ def main():
     except Exception as e: check('t_block_ids ran without a test crash', False, repr(e)[:800])
     try: t_layout(b, url, 'http://127.0.0.1:%d/index.html' % srv.server_address[1])
     except Exception as e: check('t_layout ran without a test crash', False, repr(e)[:800])
+    try: t_responsive(b, url)
+    except Exception as e: check('t_responsive ran without a test crash', False, repr(e)[:800])
     srv.shutdown(); b.close()
   print('\n%d/%d checks passed' % (sum(R), len(R)))
   if FAILS: print('FAILED:\n  ' + '\n  '.join(FAILS))
