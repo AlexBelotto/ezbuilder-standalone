@@ -1,3 +1,16 @@
+# Editor fits every screen size (8 Dec 2026)
+
+- **Editor UI only.** Nothing about the exported email changed (export, Fixed 600px and the Salesforce template are untouched).
+- **1440p (2560x1440) looks exactly as before:** the screenshots are pixel-identical. Every size in `css/app.css` is now a multiple of `--ez-u`, which is 1px up to 2560 wide and then grows with the window, so on a 3840x2160 screen the interface is 1.5x (panel 420px, bigger text and buttons) instead of tiny. The email on the canvas keeps its true 600px size.
+- **Laptops (1280 to 1536 wide):** the top bar fits on one row (it was two, with the tip text pushing Title/Lang down). The tip now lives in the tooltip of the EzBuilder name. Buttons are a little tighter under 1500px.
+- **Old Outlook preview:** its width follows the window (300 to 380px). Under 1200px it floats over the editor instead of squeezing the canvas below 600px, and the Email check sheet docks beside it.
+- **Small windows (1100px and under):** the top bar stays on one row and scrolls sideways, so every button is still reachable.
+- **About 900px and under:** the Settings / Blocks / Layers column is a drawer. The four tab icons stay in the corner; tap one to open its panel, tap it again or the email to close. The tool buttons row scrolls sideways if it needs to.
+- **Dialogs:** Paste HTML, My blocks and the other sheets stay inside the window height (internal scroll) and the picture library stacks to one column on narrow windows.
+- **Checked** in headless Chromium at 1280x720, 1366x768, 1440x900, 1536x864, 1920x1080, 2560x1440, 3840x2160, 1024x768 and 800x600: no page overflow, no overlapping controls, canvas and crumbs inside the window.
+- Tests: new `t_responsive` (76 checks). Full suite 642/642.
+- **Previous version:** tag `pre-responsive-ui-2026-12-08` and branch `archive/pre-responsive-ui` (commit 13bacca).
+
 # Fixed 600px: the whole email is one 600px box on a phone (3 Dec 2026, second fix)
 
 - **Why Outlook on a phone still scrolled:** measured in Chromium at 375px inside the Salesforce template, the 600px email spilled out of boxes that stayed at screen width: our own fluid `width:100%` table around the 600px column, and Content Builder's block table (`stylingblock-content-wrapper`), which the template's phone rule `.email-shell table[width="100%"] { table-layout: fixed !important; }` kept at 375px. The email that zooms correctly (made with the earlier EzBuilder) has no fluid wrapper and its template has no `table-layout:fixed` rule, so every box around it grows to 600px and the app zooms one 600px email.
