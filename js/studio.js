@@ -63,6 +63,37 @@
       }).observe(bodyBtn, { childList: true, characterData: true, subtree: true });
     }
 
+    // ---- Panel drawer on narrow windows ------------------------------------------
+    // Under 900px the Settings / Blocks column is a slide-over drawer (css/app.css).
+    // A tab icon opens it; the same icon again, or a tap on the email, closes it.
+    (function () {
+      var host = document.getElementById('ez-editor');
+      var tabs = document.getElementById('ez-views');
+      if (!host || !tabs || !window.matchMedia) return;
+      var narrow = window.matchMedia('(max-width: 900px)');
+      function setOpen(on) {
+        host.classList.toggle('is-panel-open', !!on);
+        tabs.setAttribute('data-open', on ? 'true' : 'false');
+      }
+      tabs.addEventListener('click', function (event) {
+        var btn = event.target.closest && event.target.closest('button');
+        if (!btn || !narrow.matches) return;
+        var open = host.classList.contains('is-panel-open');
+        // Capture phase: the editor has not switched tabs yet, so is-on is the old tab.
+        setOpen(!(open && btn.classList.contains('is-on')));
+      }, true);
+      function watchCanvas() {
+        var d = app.frame() && app.frame().contentDocument;
+        if (!d) return;
+        d.addEventListener('pointerdown', function () { if (narrow.matches) setOpen(false); }, true);
+      }
+      watchCanvas();
+      var onChange = function () { if (!narrow.matches) setOpen(false); };
+      if (narrow.addEventListener) narrow.addEventListener('change', onChange);
+      else if (narrow.addListener) narrow.addListener(onChange);
+      api.panel = function (on) { if (on == null) return host.classList.contains('is-panel-open'); setOpen(on); };
+    })();
+
     // ---- Overlay helper ----------------------------------------------------------
     function overlay(id, title) {
       var root = document.getElementById(id);
@@ -428,6 +459,11 @@
         var box = views.getBoundingClientRect();
         if (box.width) right = Math.max(12, Math.round(window.innerWidth - box.left + 12));
       }
+      // The Old Outlook preview floats over the panel on small windows: sit left of it.
+      var pane = document.getElementById('nl-outlook-pane');
+      if (pane && !pane.hidden && window.getComputedStyle(pane).position === 'absolute') {
+        right = Math.max(right, Math.round(window.innerWidth - pane.getBoundingClientRect().left + 12));
+      }
       check.style.paddingRight = right + 'px';
     }
     function openCheck(opts) {
@@ -516,6 +552,10 @@
     editor.on('update', scheduleBadge);
     scheduleBadge();
     window.addEventListener('resize', function () { if (!check.hidden) dockCheck(); });
+    var outlookPane = document.getElementById('nl-outlook-pane');
+    if (outlookPane && window.MutationObserver) {
+      new MutationObserver(function () { if (!check.hidden) dockCheck(); }).observe(outlookPane, { attributes: true, attributeFilter: ['hidden'] });
+    }
 
     function hideAll() {
       Array.prototype.forEach.call(document.querySelectorAll('.ez-overlay'), function (node) { hide(node); });
