@@ -1499,3 +1499,106 @@ button.ez-issue.is-on { background: var(--nl-primary-soft); box-shadow: inset ca
 #ez-panel-edit .ez-field.ez-switch-field > .ez-field-title { display: block; height: auto; margin-bottom: calc(6 * var(--ez-u)); }
 #nl-toolbar .width.is-fixed { background: var(--nl-primary, #0b57d0); color: #fff; }
 
+
+/* ===================================================================== */
+/* Responsive layout                                                     */
+/* Every size above is a multiple of --ez-u (1px up to 2560 wide, larger  */
+/* on 4K). The rules below only change layout on smaller windows.        */
+/* ===================================================================== */
+
+.ez-sheet { max-height: min(72vh, calc(100dvh - 24px)); }
+
+/* Top bar: the long tip moves into the EzBuilder tooltip on windows under 1700px,
+   and the Title / Lang fields sit at the right edge. */
+@media (max-width: 1700px) {
+  #nl-toolbar .hint { display: none; }
+  #nl-toolbar .nl-doc { margin-left: auto; }
+}
+
+@media (max-width: 1500px) {
+  #nl-toolbar { gap: 6px; padding: 8px 12px; }
+  #nl-toolbar .brand { padding-right: 10px; gap: 8px; }
+  #nl-toolbar button { padding: 8px 11px; font-size: 12.5px; }
+  #nl-email-title { width: calc(120 * var(--ez-u)); }
+}
+
+/* Smaller laptops and tablets: the Old Outlook preview floats over the editor
+   instead of squeezing the canvas below the email's 600px. */
+@media (max-width: 1200px) {
+  #nl-workspace { position: relative; }
+  #nl-outlook-pane {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 14;
+    width: min(var(--ez-outlook-w), 92vw);
+    box-shadow: -8px 0 24px rgba(0, 0, 0, .18);
+  }
+}
+
+/* Under 1100px the top bar stays on one row and scrolls sideways, so it never
+   takes half of a short window. */
+@media (max-width: 1100px) {
+  #nl-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+  }
+  #nl-toolbar > *, #nl-toolbar .nl-doc > * { flex: none; }
+  #nl-toolbar .nl-doc { margin-left: 0; }
+  #nl-toolbar .brand { border-right: 0; margin-right: 0; }
+}
+
+/* About 900px and under: the Settings / Blocks column becomes a drawer. The
+   four tab icons stay in the corner; tap one to open its panel, tap it again
+   (or the email) to close it. */
+@media (max-width: 900px) {
+  :root {
+    --ez-panel-w: 0px;
+    --ez-tabs-w: calc(144 * var(--ez-u));
+    --ez-drawer-w: min(calc(320 * var(--ez-u)), 92vw);
+  }
+  #ez-editor { overflow: hidden; }
+  #ez-views { width: var(--ez-tabs-w); }
+  #ez-views-body {
+    width: var(--ez-drawer-w);
+    z-index: 12;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, .22);
+    transform: translateX(100%);
+    visibility: hidden;
+    transition: transform .18s ease, visibility 0s linear .18s;
+  }
+  #ez-editor.is-panel-open #ez-views-body {
+    transform: none;
+    visibility: visible;
+    transition: transform .18s ease, visibility 0s;
+  }
+  #ez-options {
+    right: var(--ez-tabs-w);
+    left: calc(144 * var(--ez-u));
+    max-width: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  #ez-options > :first-child { margin-left: auto; }
+  #ez-options button { flex: none; }
+  #ez-commands { padding-right: var(--ez-tabs-w); }
+  .ez-overlay.is-side .ez-sheet { width: min(calc(380 * var(--ez-u)), 100%); }
+}
+
+/* Phones and very narrow windows */
+@media (max-width: 720px) {
+  .ez-am-view { grid-template-columns: minmax(0, 1fr); }
+  .ez-am-search { width: 100%; }
+  .ez-am-bar { flex-wrap: wrap; }
+  .ez-mdl-dialog { border-radius: 20px; padding: 12px 12px 14px; }
+}
+
+/* Short windows (a laptop with a bar or two of browser chrome) */
+@media (max-height: 640px) {
+  .ez-overlay { padding-top: 6vh; }
+  .ez-am-grid { max-height: 38vh; }
+}
