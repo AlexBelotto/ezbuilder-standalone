@@ -1,3 +1,11 @@
+# Margin and padding: a typed number now counts as pixels (16 Dec 2026)
+
+- **The bug:** in Edit > Margin / Padding (and Border radius), the unit box next to each side shows "-" while that side is 0, auto or empty. Typing a plain number such as `20` then saved it without a unit (`margin:0 auto 20 auto`, `padding:20 20 20 20`). Browsers ignore a length without a unit, so nothing moved: a button stayed flush against the block below it, and padding on its column did nothing either.
+- **The fix:** a plain number other than 0 typed into a Margin, Padding or Border radius side is saved as pixels (`20` becomes `20px`). Values that already have a unit, `0`, and keywords such as `auto` are kept as typed. Line height still accepts a plain number such as 1.6.
+- **Export and Outlook:** unchanged. A button's top or bottom margin is exported as a spacer row, which Old Outlook also shows, and column padding is kept. Pasting the export back keeps the spacing.
+- Tests: new `t_button_spacing` (20 checks) with the reported email as `test/fixtures/button_flush_export.html`. Full suite 662/662.
+- **Previous version:** tag `pre-button-spacing-fix-2026-12-16` and branch `archive/pre-button-spacing-fix` (commit fe08964).
+
 # Editor fits every screen size (8 Dec 2026)
 
 - **Editor UI only.** Nothing about the exported email changed (export, Fixed 600px and the Salesforce template are untouched).
