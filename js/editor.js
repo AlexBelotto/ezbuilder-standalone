@@ -2914,6 +2914,17 @@
     writeStyle(el, read.map, read.order);
   }
 
+  // Margin, padding and radius need a unit: a bare "20" is invalid CSS and the
+  // browser drops it, so the edit looks like it did nothing. The unit box shows
+  // "-" while a side is 0, auto or empty, so a typed number arrives bare.
+  // Give it px. Line height keeps bare numbers, which are valid there.
+  function lengthWithUnit(prop, value) {
+    var raw = String(value == null ? '' : value).trim();
+    if (prop !== 'margin' && prop !== 'padding' && prop !== 'radius') return raw;
+    if (/^-?(?:\d+\.?\d*|\.\d+)$/.test(raw) && parseFloat(raw) !== 0) return raw + 'px';
+    return raw;
+  }
+
   function sidesField(label, prop, sides, write) {
     var wrap = document.createElement('div');
     wrap.className = 'ez-field ez-wide';
@@ -2950,6 +2961,7 @@
       name.textContent = side.charAt(0).toUpperCase() + side.slice(1);
       cell.appendChild(name);
       cell.appendChild(unitControl(sides[side] || '', prop + '-' + side, function (value) {
+        value = lengthWithUnit(prop, value);
         if (linked) {
           ['top', 'right', 'bottom', 'left'].forEach(function (other) {
             sides[other] = value;
