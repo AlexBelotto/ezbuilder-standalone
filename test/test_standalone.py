@@ -1884,6 +1884,82 @@ def t_responsive(b, url):
     a.ctx.close()
 
 
+def t_button_spacing(b, url):
+  # A bare number typed into Margin or Padding (the unit box shows "-" while a side is
+  # 0, auto or empty) must become px. Before, it was written without a unit, which
+  # browsers ignore, so a button stayed flush against the next block.
+  a = App(b, url)
+  src = open(os.path.join(HERE, 'fixtures', 'button_flush_export.html'), encoding='utf-8').read()
+  GAPS = """()=>{const g=id=>{const e=document.getElementById(id); return e ? e.getBoundingClientRect() : null};
+    const b=g('button-1'); if(!b) return null; return [Math.round(b.top-g('image-2').bottom), Math.round(g('i0nf31').top-b.bottom)]}"""
+  page = a.ctx.new_page(); page.set_viewport_size({'width': 800, 'height': 2400})
+  def render(html, outlook=False):
+    h = a.ev("(h)=>NewsletterHtmlIO.outlookPreviewHtml(h, 1)", html) if outlook else html
+    page.set_content(h); page.wait_for_timeout(1200)
+    return page.evaluate(GAPS)
+  def typ(field, val):
+    f = a.pg.locator('#ez-panel-edit [data-ez-field=%s]' % field)
+    f.click(); f.press('Control+a'); f.type(val, delay=40); a.pg.keyboard.press('Tab'); a.wait(250)
+  def sel(id):
+    a.ev("(i)=>EzApp.select(EzApp.frame().contentDocument.getElementById(i))", id); a.wait(120); a.tab('edit')
+  def style(id):
+    return a.fev("(i)=>document.getElementById(i).getAttribute('style')", id) or ''
+
+  ui_paste(a, src)
+  check('button spacing: imported email has the button flush above and below', a.fev(GAPS) == [0, 0], a.fev(GAPS))
+  sel('button-1')
+  typ('margin-top', '20'); typ('margin-bottom', '20')
+  st = style('button-1')
+  check('button spacing: bare 20 in the button Margin top/bottom is written as 20px', 'margin:20px auto 20px auto' in st.replace(' ', ' ').replace('; ', ';'), st)
+  check('button spacing: button margin 20px opens 20px above and below on the canvas', a.fev(GAPS) == [20, 20], a.fev(GAPS))
+  out = a.export()
+  check('button spacing: export turns the button margins into 20px spacer rows', out.count('height="20"') >= 2 and 'margin-top:20px' not in out, out.count('height="20"'))
+  check('button spacing: export keeps 20px above and below the button', render(out) == [20, 20], render(out))
+  check('button spacing: Old Outlook preview keeps 20px above and below the button', render(out, True) == [20, 20], render(out, True))
+  ui_paste(a, out)
+  check('button spacing: pasting the export back keeps the spacing', a.fev(GAPS) == [20, 20], a.fev(GAPS))
+  sel('button-1')
+  vals = a.ev("()=>['margin-top','margin-bottom'].map(f=>document.querySelector('#ez-panel-edit [data-ez-field='+f+']').value)")
+  check('button spacing: re-pasted button shows its 20px margins in the panel', vals == ['20', '20'], vals)
+
+  # Column padding, sides linked (all four were 0): a bare number pads every side.
+  ui_paste(a, src)
+  sel('column-1')
+  typ('padding-bottom', '20')
+  st = style('column-1')
+  check('button spacing: bare 20 in the column Padding is written as 20px', 'padding:20px 20px 20px 20px' in st, st)
+  # The column's top padding sits above its first picture, so only the bottom shows under the button.
+  top_pad = a.fev("()=>{const c=document.getElementById('column-1'); return Math.round(document.getElementById('image-1').getBoundingClientRect().top - c.getBoundingClientRect().top)}")
+  check('button spacing: linked column padding 20px separates the button from the next block on the canvas', a.fev(GAPS) == [0, 20] and top_pad == 20, (a.fev(GAPS), top_pad))
+
+  # Column padding, unlinked: only the bottom side.
+  ui_paste(a, src)
+  sel('column-1')
+  a.pg.click('#ez-panel-edit [data-ez-link=padding]'); a.wait(100)
+  typ('padding-bottom', '20')
+  st = style('column-1')
+  check('button spacing: unlinked bare 20 in column Padding bottom writes 20px there only', 'padding:0 0 20px 0' in st, st)
+  check('button spacing: column padding bottom 20px on the canvas', a.fev(GAPS) == [0, 20], a.fev(GAPS))
+  out = a.export()
+  check('button spacing: export keeps the column bottom padding', re.search(r'id="column-1"[^>]*padding:0 0 20px 0', out) is not None)
+  check('button spacing: export shows 20px under the button from column padding', render(out) == [0, 20], render(out))
+  check('button spacing: Old Outlook preview shows 20px under the button from column padding', render(out, True) == [0, 20], render(out, True))
+  ui_paste(a, out)
+  check('button spacing: pasting back keeps the column padding', a.fev(GAPS) == [0, 20] and 'padding:0 0 20px 0' in style('column-1'), (a.fev(GAPS), style('column-1')))
+
+  # Values that already carry a unit, 0, and keywords are left as typed.
+  ui_paste(a, src)
+  sel('button-1')
+  typ('margin-bottom', '12px')
+  check('button spacing: 12px typed with its unit stays 12px', 'margin:0 auto 12px auto' in style('button-1'), style('button-1'))
+  typ('margin-bottom', '0')
+  check('button spacing: 0 stays zero', re.search(r'margin:0 auto 0(px)? auto', style('button-1')) is not None and a.fev(GAPS)[1] == 0, (style('button-1'), a.fev(GAPS)))
+  sel('text-3')
+  typ('line-height', '1.6')
+  check('button spacing: line height keeps a bare number', a.fev("()=>document.getElementById('text-3').style.lineHeight") == '1.6', a.fev("()=>document.getElementById('text-3').style.lineHeight"))
+  check('button spacing: no console or page errors', not a.errors, a.errors)
+  a.ctx.close()
+
 def main():
   with sync_playwright() as p:
     b = p.chromium.launch()
@@ -1924,6 +2000,8 @@ def main():
     except Exception as e: check('t_layout ran without a test crash', False, repr(e)[:800])
     try: t_responsive(b, url)
     except Exception as e: check('t_responsive ran without a test crash', False, repr(e)[:800])
+    try: t_button_spacing(b, url)
+    except Exception as e: check('t_button_spacing ran without a test crash', False, repr(e)[:800])
     srv.shutdown(); b.close()
   print('\n%d/%d checks passed' % (sum(R), len(R)))
   if FAILS: print('FAILED:\n  ' + '\n  '.join(FAILS))
