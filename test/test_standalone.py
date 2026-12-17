@@ -643,6 +643,7 @@ def t_views(a):
   if fs: a.ev("()=>document.exitFullscreen()"); a.wait(200)
   check('Fullscreen button works without errors', not a.errors, a.errors)
   # toolbar Copy HTML and Paste HTML open the same dialogs
+  real_links(a)
   a.pg.click('#ez-code'); a.wait(200)
   check('the </> button opens Copy HTML', a.ev("()=>document.getElementById('ez-modal-title').textContent") == 'Copy HTML')
   a.pg.click('#ez-modal-x'); a.pg.click('#ez-import'); a.wait(200)
@@ -654,7 +655,16 @@ def ui_paste(a, html):
   a.pg.click('#nl-paste'); a.wait(150)
   a.pg.locator('#ez-modal-body textarea').fill(html)
   a.pg.locator('#ez-modal-body button', has_text='Load onto canvas').click(); a.wait(400)
+def real_links(a):
+  """Copy HTML / Copy body stop when a link still points to example.com (t_example_links).
+  Older tests open the copy dialogs on default blocks and samples that still use that
+  placeholder, so give those links a real test address first. Programmatic exports
+  (EzApp.exportHtml, NewsletterHtmlIO.exportBody) are not affected by the check."""
+  a.fev(r"""()=>document.querySelectorAll('a[href], area[href]').forEach(el=>{const h=el.getAttribute('href'); const n=h.replace(/(^|\/\/|@)((?:[a-z0-9-]+\.)*example\.com)(?=[:\/?#]|$)/i, '$1nestle.com'); if(n!==h) el.setAttribute('href', n)})""")
+  a.wait(80)
+
 def ui_copy(a):
+  real_links(a)
   a.pg.click('#nl-copy'); a.wait(200)
   v = a.pg.locator('#ez-modal-body textarea').input_value()
   a.pg.locator('#ez-modal-body button', has_text='Copy HTML').click(); a.wait(150)
@@ -1960,6 +1970,139 @@ def t_button_spacing(b, url):
   check('button spacing: no console or page errors', not a.errors, a.errors)
   a.ctx.close()
 
+def t_example_links(b, url):
+  # Copy HTML / Copy body stop with a popup while any link still points to example.com.
+  ctx = b.new_context(viewport={'width': 1440, 'height': 900}, permissions=['clipboard-read', 'clipboard-write'])
+  a = App(b, url, ctx=ctx)
+  SENT = 'clipboard-sentinel'
+  def build(links):
+    a.build('<table data-nl="section" width="100%"><tr><td align="center">' + ''.join(
+      '<p><a href="%s">%s</a></p>' % (h, t) for h, t in links) + '</td></tr></table>')
+  def clip(v=None):
+    if v is not None: a.ev("(v)=>navigator.clipboard.writeText(v)", v); a.wait(80); return v
+    return a.ev("()=>navigator.clipboard.readText()")
+  def modal():
+    return a.ev("()=>({hidden:document.getElementById('ez-modal').hidden, title:document.getElementById('ez-modal-title').textContent, warn:!!document.querySelector('#ez-modal .nl-example-warn'), items:[...document.querySelectorAll('.nl-example-item')].map(e=>e.textContent.replace(/\\s+/g,' ').trim()), lead:(document.querySelector('.nl-example-lead')||{}).textContent||'', copy:!!document.querySelector('#ez-modal-body textarea')})")
+  def close():
+    if not a.ev("()=>document.getElementById('ez-modal').hidden"): a.pg.click('#ez-modal-x'); a.wait(100)
+  def blocked(m, action):
+    return (not m['hidden']) and m['warn'] and not m['copy'] and m['title'].startswith(action + ' blocked')
+
+  # Copy HTML blocked for several spellings of example.com
+  for href in ('https://example.com', 'http://www.example.com/path', 'HTTPS://EXAMPLE.COM', 'example.com/offer',
+               '//example.com', 'https://shop.example.com/a', 'mailto:hello@example.com', ' https://Example.com/x '):
+    build([(href, 'Go')])
+    clip(SENT)
+    a.pg.click('#nl-copy'); a.wait(250)
+    m = modal()
+    check('example.com: Copy HTML is blocked and lists %r' % href, blocked(m, 'Copy HTML') and len(m['items']) == 1 and 'Go' in m['items'][0], m)
+    check('example.com: Copy HTML leaves the clipboard unchanged (%r)' % href, clip() == SENT, clip())
+    close()
+
+  # Copy body blocked, same links, clipboard unchanged, button never says Copied
+  for href in ('https://example.com', 'http://www.example.com/path', 'HTTPS://EXAMPLE.COM'):
+    build([(href, 'Go')])
+    clip(SENT)
+    a.pg.click('#nl-copy-body'); a.wait(400)
+    m = modal()
+    t = a.ev("()=>document.getElementById('nl-copy-body').textContent")
+    check('example.com: Copy body is blocked and lists %r' % href, blocked(m, 'Copy body') and len(m['items']) == 1, (m, t))
+    check('example.com: Copy body leaves the clipboard unchanged (%r)' % href, clip() == SENT and t != 'Copied', (clip()[:40], t))
+    close()
+
+  # Several links: each one listed; real links are not listed
+  build([('https://example.com', 'Shop'), ('https://nestle.com', 'Real'), ('http://WWW.Example.COM/b', 'Read more'), ('https://notexample.com', 'Look alike')])
+  a.pg.click('#nl-copy'); a.wait(250)
+  m = modal()
+  check('example.com: every example.com link is listed, real links are not', len(m['items']) == 2 and 'Shop' in m['items'][0] and 'Read more' in m['items'][1] and '2 links' in m['lead'], m)
+  # click a listed link selects it on the canvas and closes the popup
+  a.pg.locator('.nl-example-item').nth(1).click(); a.wait(250)
+  sel = a.selected()
+  check('example.com: clicking a listed link selects it on the canvas and closes the popup', modal()['hidden'] and sel and sel.get('text') == 'Read more', sel)
+  # Escape, OK and the backdrop close the popup
+  a.pg.click('#nl-copy'); a.wait(250); a.pg.keyboard.press('Escape'); a.wait(150)
+  esc = modal()['hidden']
+  a.pg.click('#nl-copy'); a.wait(250); a.pg.click('.nl-example-ok'); a.wait(150)
+  ok = modal()['hidden']
+  a.pg.click('#nl-copy'); a.wait(250); a.pg.mouse.click(8, 500); a.wait(150)
+  back = modal()['hidden']
+  check('example.com: the popup closes with Escape, OK and a click on the backdrop', esc and ok and back, (esc, ok, back))
+  # the </> toolbar button and the command palette go through the same check
+  a.pg.click('#ez-code'); a.wait(250)
+  check('example.com: the </> button is blocked too', blocked(modal(), 'Copy HTML'), modal())
+  close()
+  a.pg.keyboard.press('Control+k'); a.wait(250)
+  pal = a.pg.locator('.ez-sheet input').first
+  try:
+    pal.fill('Copy body'); a.wait(150); a.pg.keyboard.press('Enter'); a.wait(400)
+    check('example.com: Copy body from the command palette (Ctrl+K) is blocked too', blocked(modal(), 'Copy body'), modal())
+  except Exception as e:
+    check('example.com: Copy body from the command palette (Ctrl+K) is blocked too', False, repr(e))
+  close()
+
+  # Default blocks start with example.com links: blocked until they are changed
+  a.clear(); a.palette_click('button'); a.wait(200)
+  clip(SENT)
+  a.pg.click('#nl-copy-body'); a.wait(400)
+  check('example.com: a new Button block is blocked by Copy body', blocked(modal(), 'Copy body') and clip() == SENT, modal())
+  close()
+
+  # Look-alike domains are not blocked
+  for hrefs in ([('https://notexample.com', 'A'), ('https://myexample.com', 'B')], [('https://nestle.com', 'C')],
+                [('https://example.com.evil.net/x', 'D'), ('https://example.org', 'E'), ('mailto:a@example.org', 'F')]):
+    build(hrefs)
+    clip(SENT)
+    a.pg.click('#nl-copy'); a.wait(250)
+    m = modal()
+    check('example.com: %s is not blocked by Copy HTML' % ', '.join(h for h, _ in hrefs), not m['hidden'] and not m['warn'] and m['title'] == 'Copy HTML' and m['copy'], m)
+    if not m['hidden'] and m['copy']:
+      a.pg.locator('#ez-modal-body button', has_text='Copy HTML').click(); a.wait(200)
+      check('example.com: %s copies with the Copy HTML button in the dialog' % ', '.join(h for h, _ in hrefs), hrefs[0][0] in clip(), clip()[:80])
+    close()
+    clip(SENT)
+    a.pg.click('#nl-copy-body'); a.wait(400)
+    m = modal()
+    check('example.com: %s is not blocked by Copy body' % ', '.join(h for h, _ in hrefs), not m['warn'] and hrefs[0][0] in clip(), (m, clip()[:80]))
+    close()
+
+  # Replacing the example.com links lets both copies work again
+  build([('https://example.com', 'Shop'), ('https://www.example.com/b', 'Read more')])
+  a.fev("()=>document.querySelectorAll('a[href]').forEach((el,i)=>el.setAttribute('href', i ? 'https://nestle.com/stories' : 'https://nestle.com/shop'))")
+  a.wait(100)
+  clip(SENT)
+  a.pg.click('#nl-copy'); a.wait(250)
+  m = modal()
+  check('example.com: after replacing the links, Copy HTML opens its dialog again', not m['hidden'] and not m['warn'] and m['title'] == 'Copy HTML' and m['copy'], m)
+  a.pg.locator('#ez-modal-body button', has_text='Copy HTML').click(); a.wait(200)
+  c = clip()
+  check('example.com: after replacing the links, Copy HTML copies the email', 'https://nestle.com/shop' in c and 'example.com' not in c, c[:80])
+  close()
+  clip(SENT)
+  a.pg.click('#nl-copy-body'); a.wait(400)
+  m = modal(); c = clip()
+  check('example.com: after replacing the links, Copy body copies the body again', not m['warn'] and 'https://nestle.com/stories' in c and 'example.com' not in c, (m, c[:80]))
+  close()
+
+  # The inner Copy HTML button of an open dialog checks again
+  build([('https://nestle.com', 'Shop')])
+  a.pg.click('#nl-copy'); a.wait(250)
+  a.fev("()=>document.querySelector('a[href]').setAttribute('href', 'https://example.com')"); a.wait(100)
+  clip(SENT)
+  a.pg.locator('#ez-modal-body button', has_text='Copy HTML').click(); a.wait(250)
+  check('example.com: the Copy HTML button inside the dialog is blocked if a link became example.com', blocked(modal(), 'Copy HTML') and clip() == SENT, modal())
+  close()
+
+  # Dark mode: popup uses the dialog colors
+  build([('https://example.com', 'Shop')])
+  a.pg.click('#nl-theme'); a.wait(200)
+  a.pg.click('#nl-copy'); a.wait(300)
+  check('example.com: popup shows in dark mode', blocked(modal(), 'Copy HTML'), modal())
+  a.pg.screenshot(path=os.path.join(SHOTS, 'example_links_dark.png'))
+  close()
+  a.pg.click('#nl-theme'); a.wait(200)
+  check('example.com: no console or page errors', not a.errors, a.errors)
+  a.ctx.close()
+
 def main():
   with sync_playwright() as p:
     b = p.chromium.launch()
@@ -2002,6 +2145,8 @@ def main():
     except Exception as e: check('t_responsive ran without a test crash', False, repr(e)[:800])
     try: t_button_spacing(b, url)
     except Exception as e: check('t_button_spacing ran without a test crash', False, repr(e)[:800])
+    try: t_example_links(b, url)
+    except Exception as e: check('t_example_links ran without a test crash', False, repr(e)[:800])
     srv.shutdown(); b.close()
   print('\n%d/%d checks passed' % (sum(R), len(R)))
   if FAILS: print('FAILED:\n  ' + '\n  '.join(FAILS))
