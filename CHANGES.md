@@ -1,3 +1,13 @@
+# Copy HTML and Copy body stop while a link still points to example.com (17 Dec 2026)
+
+- **New check:** pressing **Copy HTML** or **Copy body** first looks for links that still point to `example.com`. New blocks start with that placeholder address, so it is easy to leave one in by mistake.
+- **When one is found:** nothing is copied, the Copy HTML dialog does not open, and a popup says "Copy HTML blocked: links still point to example.com" (or "Copy body blocked: ..."). It explains that nothing was copied and lists each link with its text (or "Image link" / "Social icon" and its alt text) and its address. Clicking a listed link selects it on the canvas and closes the popup. The popup closes with OK, the × button, Escape or a click outside it, and it follows light and dark mode.
+- **What counts:** `example.com` and any subdomain such as `www.example.com`, in any letter case, with `https://`, `http://`, `//` or no prefix, and `mailto:` addresses at `@example.com`. Look-alike addresses such as `notexample.com`, `myexample.com` or `example.com.other.net` are not blocked. Picture addresses (`src`) are not checked, only links.
+- **Same check everywhere:** the </> toolbar button, Copy HTML / Copy body in the Ctrl+K command list, and the Copy HTML button inside an already open copy dialog.
+- **After fixing:** once every `example.com` link is changed to a real address or removed, both buttons work as before.
+- Tests: new `t_example_links` (43 checks). Older tests that open the copy dialogs on default blocks or samples still using `example.com` now give those links a real test address first (`real_links`). Full suite 705/705.
+- **Previous version:** tag `pre-example-link-check-2026-12-17` and branch `archive/pre-example-link-check` (commit c54ffd2).
+
 # Margin and padding: a typed number now counts as pixels (16 Dec 2026)
 
 - **The bug:** in Edit > Margin / Padding (and Border radius), the unit box next to each side shows "-" while that side is 0, auto or empty. Typing a plain number such as `20` then saved it without a unit (`margin:0 auto 20 auto`, `padding:20 20 20 20`). Browsers ignore a length without a unit, so nothing moved: a button stayed flush against the block below it, and padding on its column did nothing either.
