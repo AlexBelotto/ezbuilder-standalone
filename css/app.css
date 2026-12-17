@@ -1602,3 +1602,53 @@ button.ez-issue.is-on { background: var(--nl-primary-soft); box-shadow: inset ca
   .ez-overlay { padding-top: 6vh; }
   .ez-am-grid { max-height: 38vh; }
 }
+
+
+/* Copy blocked: links still point to example.com (js/mail.js) */
+.nl-example-warn { display: flex; flex-direction: column; gap: calc(12 * var(--ez-u)); font-family: var(--nl-font); }
+.nl-example-warn p { margin: 0; font-size: calc(13 * var(--ez-u)); line-height: 1.5; color: var(--nl-on-surface); }
+.nl-example-list {
+  list-style: none;
+  margin: 0;
+  padding: calc(4 * var(--ez-u));
+  max-height: min(42vh, calc(320 * var(--ez-u)));
+  overflow: auto;
+  border: 1px solid var(--nl-outline-variant);
+  border-radius: calc(12 * var(--ez-u));
+  background: var(--nl-surface-low);
+}
+.nl-example-item {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(10 * var(--ez-u));
+  width: 100%;
+  padding: calc(8 * var(--ez-u)) calc(10 * var(--ez-u));
+  border: 0;
+  border-radius: calc(8 * var(--ez-u));
+  background: transparent;
+  color: var(--nl-on-surface);
+  font: 400 calc(13 * var(--ez-u))/1.4 var(--nl-font);
+  text-align: left;
+}
+button.nl-example-item { cursor: pointer; }
+button.nl-example-item:hover, button.nl-example-item:focus-visible { background: var(--nl-primary-soft); }
+.nl-example-num {
+  flex: none;
+  min-width: calc(22 * var(--ez-u));
+  height: calc(22 * var(--ez-u));
+  padding: 0 calc(6 * var(--ez-u));
+  border-radius: calc(11 * var(--ez-u));
+  background: var(--nl-danger);
+  color: #fff;
+  font-size: calc(12 * var(--ez-u));
+  font-weight: 700;
+  line-height: calc(22 * var(--ez-u));
+  text-align: center;
+}
+html[data-nl-theme="dark"] .nl-example-num { background: #f2b8b5; color: #601410; }
+.nl-example-text { display: flex; flex-direction: column; min-width: 0; gap: calc(2 * var(--ez-u)); }
+.nl-example-label { font-weight: 600; }
+.nl-example-url { color: var(--nl-danger); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: calc(12 * var(--ez-u)); overflow-wrap: anywhere; }
+html[data-nl-theme="dark"] .nl-example-url { color: #f2b8b5; }
+.nl-example-warn .nl-example-hint { color: var(--nl-on-surface-variant); font-size: calc(12 * var(--ez-u)); }
+.nl-example-actions { display: flex; justify-content: flex-end; }

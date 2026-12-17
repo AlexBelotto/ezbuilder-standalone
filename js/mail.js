@@ -3102,9 +3102,194 @@
     return value;
   }
 
+
+  // ---- example.com guard for Copy HTML and Copy body --------------------------
+  // New blocks start with links to https://example.com. Copying an email that
+  // still has one would ship a dead link, so both copy actions stop and list
+  // those links instead. A link counts when its host is example.com or a
+  // subdomain of it (www.example.com), with or without http(s):// or //, and
+  // when a mailto: address ends in @example.com. Look-alike hosts such as
+  // notexample.com or example.com.other.net do not count.
+  function decodeHref(value) {
+    var text = decodeAttr(value);
+    var box = document.createElement('textarea');
+    box.innerHTML = text;
+    return box.value;
+  }
+
+  function isExampleHost(host) {
+    host = String(host || '').toLowerCase().replace(/\.+$/, '');
+    return host === 'example.com' || /\.example\.com$/.test(host);
+  }
+
+  function isExampleLink(href) {
+    var value = decodeHref(href).replace(/[\u0000-\u0020\u007f]+/g, '');
+    if (!value) return false;
+    var mail = value.match(/^mailto:(.*)$/i);
+    if (mail) {
+      var address = mail[1].split('?')[0];
+      try { address = decodeURIComponent(address); } catch (err) {}
+      var at = address.lastIndexOf('@');
+      return at !== -1 && isExampleHost(address.slice(at + 1));
+    }
+    if (/^(tel|sms|callto|skype|cid|#|%%|\*\|)/i.test(value)) return false;
+    var rest;
+    var scheme = value.match(/^([a-z][a-z0-9+.-]*):\/\/(.*)$/i);
+    if (scheme) {
+      if (!/^https?$/i.test(scheme[1])) return false;
+      rest = scheme[2];
+    } else if (/^\/\//.test(value)) {
+      rest = value.slice(2);
+    } else if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[^\/:?#]+\.[^\/:?#]*:\d/.test(value)) {
+      return false;
+    } else {
+      rest = value;
+    }
+    var authority = rest.split(/[\/?#]/)[0];
+    var host = authority.slice(authority.lastIndexOf('@') + 1).replace(/:\d*$/, '');
+    return isExampleHost(host);
+  }
+
+  function canvasBody() {
+    var frame = document.getElementById('ez-frame');
+    var d = frame && frame.contentDocument;
+    return d ? d.body : null;
+  }
+
+  function linkLabel(el) {
+    var text = (el.textContent || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+    var img = el.querySelector && el.querySelector('img');
+    if (text) return '\u201c' + (text.length > 40 ? text.slice(0, 40) + '\u2026' : text) + '\u201d';
+    if (img) {
+      var alt = (img.getAttribute('alt') || '').trim();
+      var social = el.closest && el.closest('[data-nl="social-element"], [data-nl="social"]');
+      return (social ? 'Social icon' : 'Image link') + (alt ? ' (' + alt + ')' : '');
+    }
+    return 'Link';
+  }
+
+  // Links on the canvas (selectable), plus any example.com href that only
+  // exists in the copied HTML, such as inside an Outlook conditional comment.
+  function findExampleLinks(editor, copiedHtml) {
+    var found = [];
+    var body = canvasBody();
+    var seen = {};
+    if (body) {
+      Array.prototype.forEach.call(body.querySelectorAll('a[href], area[href]'), function (el) {
+        if (el.closest('#ez-rte')) return;
+        var href = el.getAttribute('href') || '';
+        if (!isExampleLink(href)) return;
+        seen[decodeHref(href).trim()] = true;
+        found.push({ el: el, href: decodeHref(href).trim(), label: el.tagName === 'AREA' ? 'Image map area' : linkLabel(el) });
+      });
+    }
+    var html = String(copiedHtml || '');
+    var re = /\bhref\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+    var m;
+    while ((m = re.exec(html))) {
+      var raw = m[2] != null ? m[2] : m[3] != null ? m[3] : m[4];
+      var href = decodeHref(raw).trim();
+      if (!isExampleLink(href) || seen[href]) continue;
+      seen[href] = true;
+      found.push({ el: null, href: href, label: 'Link in the exported HTML' });
+    }
+    return found;
+  }
+
+  function selectExampleLink(editor, el) {
+    editor.Modal.close();
+    if (!el || !el.isConnected) return;
+    try { if (window.EzApp && window.EzApp.select) window.EzApp.select(el); } catch (err) {}
+    try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (err) {}
+  }
+
+  function showExampleWarning(editor, action, links) {
+    var root = document.createElement('div');
+    root.className = 'nl-example-warn';
+    root.setAttribute('data-nl-example-warning', action);
+    var lead = document.createElement('p');
+    lead.className = 'nl-example-lead';
+    var n = links.length;
+    lead.textContent = 'Nothing was copied. ' + (n === 1 ? 'One link still points' : n + ' links still point') +
+      ' to example.com, a placeholder address. Change ' + (n === 1 ? 'it' : 'them') +
+      ' to the real address' + (n === 1 ? '' : 'es') + ' (or remove ' + (n === 1 ? 'it' : 'them') + '), then press ' + action + ' again.';
+    var list = document.createElement('ul');
+    list.className = 'nl-example-list';
+    links.forEach(function (item, i) {
+      var li = document.createElement('li');
+      var row = document.createElement(item.el ? 'button' : 'div');
+      row.className = 'nl-example-item';
+      if (item.el) {
+        row.type = 'button';
+        row.title = 'Select this link on the canvas';
+        row.addEventListener('click', function () { selectExampleLink(editor, item.el); });
+      }
+      var num = document.createElement('span');
+      num.className = 'nl-example-num';
+      num.textContent = String(i + 1);
+      var text = document.createElement('span');
+      text.className = 'nl-example-text';
+      var label = document.createElement('span');
+      label.className = 'nl-example-label';
+      label.textContent = item.label;
+      var url = document.createElement('span');
+      url.className = 'nl-example-url';
+      url.textContent = item.href;
+      text.appendChild(label);
+      text.appendChild(url);
+      row.appendChild(num);
+      row.appendChild(text);
+      li.appendChild(row);
+      list.appendChild(li);
+    });
+    var hint = document.createElement('p');
+    hint.className = 'nl-example-hint';
+    hint.textContent = links.some(function (item) { return !!item.el; })
+      ? 'Click a link in the list to select it on the canvas. Its address is in the Settings tab, under Link.'
+      : '';
+    var actions = document.createElement('div');
+    actions.className = 'nl-example-actions';
+    var ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = 'nl-btn nl-example-ok';
+    ok.textContent = 'OK';
+    ok.addEventListener('click', function () { editor.Modal.close(); });
+    actions.appendChild(ok);
+    root.appendChild(lead);
+    root.appendChild(list);
+    if (hint.textContent) root.appendChild(hint);
+    root.appendChild(actions);
+    editor.Modal.open({ title: action + ' blocked: links still point to example.com', content: root });
+    var dialog = document.querySelector('.ez-mdl-dialog');
+    if (dialog) dialog.style.width = 'min(560px, 94vw)';
+    var modal = document.getElementById('ez-modal');
+    function backdrop(event) {
+      if (event.target === modal) editor.Modal.close();
+    }
+    function gone() {
+      if (!modal.hidden && modal.contains(root)) return;
+      modal.removeEventListener('mousedown', backdrop);
+      observer.disconnect();
+    }
+    var observer = new MutationObserver(gone);
+    observer.observe(modal, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
+    modal.addEventListener('mousedown', backdrop);
+    ok.focus();
+  }
+
+  // Returns true (and shows the warning) when copying must stop.
+  function blockedByExampleLinks(editor, action, copiedHtml) {
+    var links;
+    try { links = findExampleLinks(editor, copiedHtml); } catch (err) { return false; }
+    if (!links.length) return false;
+    showExampleWarning(editor, action, links);
+    return true;
+  }
+
   function openCopy(editor, senderOrPreset, opts) {
     var preset = copyPreset(senderOrPreset) || copyPreset(opts) || {};
     var html = preset.html || exportHtml(editor);
+    if (blockedByExampleLinks(editor, preset.title === 'Copy body' ? 'Copy body' : 'Copy HTML', html)) return;
     var root = document.createElement('div');
     root.style.cssText = 'display:flex;flex-direction:column;gap:10px;';
     var help = document.createElement('p');
@@ -3125,6 +3310,8 @@
     var status = document.createElement('span');
     status.style.cssText = 'font:13px/1.4 Arial,Helvetica,sans-serif;';
     button.addEventListener('click', function () {
+      // The dialog shows a snapshot, but the email may have changed since it opened.
+      if (blockedByExampleLinks(editor, preset.title === 'Copy body' ? 'Copy body' : 'Copy HTML', html)) return;
       area.focus();
       area.select();
       copyText(html).then(function (ok) {
@@ -3144,6 +3331,7 @@
 
   function copyBody(editor, button) {
     var html = exportBody(editor);
+    if (blockedByExampleLinks(editor, 'Copy body', html)) return;
     var original = button ? button.textContent : '';
     copyText(html).then(function (ok) {
       if (ok && button) {
