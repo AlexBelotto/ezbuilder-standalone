@@ -1,3 +1,11 @@
+# Warning for nested background images, and flexible heights for personalized text (28 Dec 2026)
+
+- **Nested background images:** when a section, cell or block with a background image is inside another one that also has a background image, EzBuilder warns that Outlook Desktop does not support nested background images and recommends placing it as a separate sibling section. The warning appears as a toast when the nesting is created, in **Email check**, in the **Copy HTML** dialog, and as a toast after **Copy body**. Copying is not blocked.
+- **Personalized text over a background image:** if a background-image cell contains AMPscript (`%%FIRST_NAME%%`, `%%=...=%%`, `%%[...]%%`) or other personalization tokens in its text, the export no longer locks the cell and its surrounding layout to a fixed height. This also removes heights left by older exports. Outlook gets a VML shape that fits the text (`mso-fit-shape-to-text:true`). Spacers, images, buttons and nested static banners keep their own sizes.
+- **Static backgrounds:** unchanged. A banner without personalized text keeps its fixed height and VML shape, even if its button link contains a personalized address.
+- Tests: new `t_background_improvements` (50 checks). Full suite 755/755.
+- **Previous version:** tag `pre-bg-vml-improvements-2026-12-28` and branch `archive/pre-bg-vml-improvements` (commit dce8fa7).
+
 # Copy HTML and Copy body stop while a link still points to example.com (17 Dec 2026)
 
 - **New check:** pressing **Copy HTML** or **Copy body** first looks for links that still point to `example.com`. New blocks start with that placeholder address, so it is easy to leave one in by mistake.
