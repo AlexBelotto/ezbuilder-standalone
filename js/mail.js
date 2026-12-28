@@ -2571,6 +2571,177 @@
       ';">' + html + '</td></tr></table>';
   }
 
+  // AMPscript and personalization change the text when the email is sent.
+  // Only text counts: a personalized link address does not change the height.
+  var DYNAMIC_CONTENT = /%%\[[\s\S]*?\]%%|%%=[\s\S]*?=%%|%%\s*[\w@][^%\r\n]*?%%|\{\{\s*[^{}]+?\s*\}\}|\*\|[A-Z0-9_:-]+\|\*/i;
+
+  function hasDynamicPersonalization(el) {
+    return !!(el && DYNAMIC_CONTENT.test(String(el.textContent || '')));
+  }
+
+  function clearLayoutHeight(el) {
+    if (!el) return;
+    el.removeAttribute('height');
+    if (!el.hasAttribute('style')) return;
+    var changed = false;
+    var kept = splitStyle(el.getAttribute('style')).filter(function (part) {
+      var index = part.indexOf(':');
+      if (index === -1) return true;
+      var key = part.slice(0, index).trim().toLowerCase();
+      if (key === 'height' || key === 'min-height' || key === 'max-height') {
+        changed = true;
+        return false;
+      }
+      return true;
+    });
+    if (!changed) return;
+    var next = kept.filter(function (part) { return part.trim(); }).join(';');
+    if (next) el.setAttribute('style', next);
+    else el.removeAttribute('style');
+  }
+
+  function backgroundImageUrl(el) {
+    var style = styleMap(el.getAttribute('style'));
+    return usableImage(style['background-image']) || usableImage(style.background) || usableImage(el.getAttribute('background'));
+  }
+
+  // A table and its own cell can carry the same picture. That is one background.
+  function sameTableBackground(ancestor, el) {
+    if (!ancestor || !el || ancestor.tagName !== 'TABLE') return false;
+    if (el.tagName !== 'TD' && el.tagName !== 'TH') return false;
+    return parentTable(el) === ancestor && backgroundImageUrl(ancestor) === backgroundImageUrl(el);
+  }
+
+  function releaseDynamicBackground(el, root) {
+    var containers = [el];
+    if (el.tagName === 'TD' || el.tagName === 'TH') {
+      var table = parentTable(el);
+      if (table && table !== root) {
+        var content = directCells(table).filter(function (cell) { return cell.getAttribute('data-nl') !== 'hspacer'; });
+        if (content.length === 1 && content[0] === el) containers = [table];
+        else {
+          var row = el.parentElement;
+          if (row && row.tagName === 'TR') clearLayoutHeight(row);
+        }
+      }
+    } else if (el.tagName === 'TABLE') {
+      var outer = nestedBackgroundCell(el);
+      if (outer && (!hasBackgroundImage(outer) || backgroundImageUrl(outer) === backgroundImageUrl(el))) {
+        clearLayoutHeight(outer);
+      }
+    }
+
+    function release(node, top) {
+      if (!top) {
+        var kind = node.getAttribute('data-ez') || '';
+        var nl = node.getAttribute('data-nl') || '';
+        if (/^(IMG|A|STYLE|SCRIPT)$/.test(node.tagName)) return;
+        if (/^(spacer|hspacer|button|divider|icon-text)$/.test(kind) || /^(spacer|hspacer|icon-text|social-wrap|social-icons|social-element)$/.test(nl)) return;
+        if (!hasDynamicPersonalization(node)) return;
+        // A separate picture inside this one is handled on its own.
+        if (node !== el && hasBackgroundImage(node) && !sameTableBackground(node.parentElement && (node.tagName === 'TD' || node.tagName === 'TH' ? parentTable(node) : null), node)) return;
+      }
+      clearLayoutHeight(node);
+      Array.prototype.slice.call(node.children).forEach(function (child) { release(child, false); });
+    }
+
+    containers.forEach(function (container) {
+      // Old exports that reach this function directly may still have the lock.
+      Array.prototype.slice.call(container.querySelectorAll('table')).forEach(function (lock) {
+        if (!isHeightLock(lock) || !hasDynamicPersonalization(lock)) return;
+        var owner = lock.parentElement && lock.parentElement.parentElement;
+        if (owner && hasBackgroundImage(owner) && owner !== el && !sameTableBackground(el, owner) && !sameTableBackground(owner, el)) return;
+        var cell = soleCell(lock);
+        while (cell.firstChild) lock.parentNode.insertBefore(cell.firstChild, lock);
+        lock.parentNode.removeChild(lock);
+      });
+      release(container, true);
+    });
+  }
+
+  // Nested pictures: Outlook Desktop drops the inner VML shape.
+  function nestedBackgrounds(root) {
+    var found = [];
+    if (!root || !root.querySelectorAll) return found;
+    Array.prototype.forEach.call(root.querySelectorAll('td, th, table, div, section'), function (el) {
+      if (el.closest && el.closest('#ez-rte, #ez-tools')) return;
+      if (!hasBackgroundImage(el)) return;
+      var node = el.parentElement;
+      while (node && node.id !== 'nl-root' && node.tagName !== 'BODY' && node.tagName !== 'HTML') {
+        if (/^(TD|TH|TABLE|DIV|SECTION)$/.test(node.tagName) && hasBackgroundImage(node) && !sameTableBackground(node, el)) {
+          found.push({ el: el, ancestor: node });
+          return;
+        }
+        node = node.parentElement;
+      }
+    });
+    return found;
+  }
+
+  function backgroundLabel(el) {
+    var node = el;
+    // Name the section when the picture sits on its only cell.
+    if (node.tagName === 'TD' || node.tagName === 'TH') {
+      var table = parentTable(node);
+      if (table && table.id && table.getAttribute('data-nl') === 'section' && directCells(table).length === 1) return table.id;
+    }
+    while (node && node.nodeType === 1 && node.tagName !== 'BODY') {
+      if (node.id && node.id !== 'nl-root') return node.id;
+      node = node.parentElement;
+    }
+    return el.tagName.toLowerCase();
+  }
+
+  function nestedBackgroundMessage(item) {
+    return backgroundLabel(item.el) + ' has a background image inside ' + backgroundLabel(item.ancestor) +
+      ', which also has one. Outlook Desktop does not support nested background images, so the inner image may not show.';
+  }
+
+  var NESTED_BACKGROUND_FIX = 'Place it as a separate sibling section instead.';
+
+  function editorCanvasBody(editor) {
+    try {
+      var frame = editor && editor.Canvas && editor.Canvas.getFrameEl && editor.Canvas.getFrameEl();
+      return frame && frame.contentDocument && frame.contentDocument.body;
+    } catch (err) { return null; }
+  }
+
+  function editorNestedBackgrounds(editor) {
+    try { return nestedBackgrounds(editorCanvasBody(editor)); } catch (err) { return []; }
+  }
+
+  function nestedBackgroundNotice(editor, items) {
+    var box = document.createElement('div');
+    box.className = 'nl-nested-bg-warn';
+    box.setAttribute('role', 'status');
+    var lead = document.createElement('p');
+    lead.className = 'nl-nested-bg-lead';
+    lead.textContent = 'Outlook Desktop does not support nested background images. Inner background images may not show there. ' +
+      'Place each one as a separate sibling section instead. You can still copy this email.';
+    box.appendChild(lead);
+    var list = document.createElement('ul');
+    items.forEach(function (item) {
+      var li = document.createElement('li');
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'nl-example-item';
+      button.textContent = backgroundLabel(item.el) + ' is inside ' + backgroundLabel(item.ancestor);
+      button.title = 'Select this block on the canvas';
+      button.addEventListener('click', function () { selectExampleLink(editor, item.el); });
+      li.appendChild(button);
+      list.appendChild(li);
+    });
+    box.appendChild(list);
+    return box;
+  }
+
+  function warnNestedBackgrounds(items) {
+    if (!items || !items.length || !window.EzToast) return;
+    var text = nestedBackgroundMessage(items[0]) + ' ' + NESTED_BACKGROUND_FIX;
+    if (items.length > 1) text += ' (' + (items.length - 1) + ' more nested background image' + (items.length > 2 ? 's' : '') + '.)';
+    window.EzToast(text, 'warn');
+  }
+
   // ---- VML background pictures for old Outlook -------------------------------
   // Word ignores CSS background-image. A VML v:rect paints the picture, sized
   // in pixels and capped at the 600px column.
@@ -2592,6 +2763,18 @@
       if (!el.getAttribute('class')) el.removeAttribute('class');
     });
     var nodes = Array.prototype.slice.call(root.querySelectorAll('td, th, table, div')).filter(hasBackgroundImage);
+    var dynamic = nodes.map(hasDynamicPersonalization);
+    var positionedHeights = [];
+    Array.prototype.forEach.call(root.querySelectorAll('table[data-nl="section"]'), function (table) {
+      var before = boxHeight(table);
+      if (before && hasDynamicPersonalization(table)) {
+        table.setAttribute('data-nl-fluid-height', String(before));
+        positionedHeights.push(table);
+      }
+    });
+    nodes.forEach(function (node, i) {
+      if (dynamic[i]) releaseDynamicBackground(node, root);
+    });
     for (var index = nodes.length - 1; index >= 0; index--) {
       var el = nodes[index];
       // A descendant can have its own image. Only skip an element that is already wrapped.
@@ -2627,7 +2810,7 @@
       // A percentage width is the whole Word page, not the cell. Pin the shape
       // and an Outlook-only table to the same pixel width, and never past 600.
       var width = Math.min(EMAIL_WIDTH, elementWidth(measure));
-      var height = elementHeight(measure, style, imageUrl, measured[index] || 0);
+      var height = dynamic[index] ? 0 : elementHeight(measure, style, imageUrl, measured[index] || 0);
       var color = toHex(style['background-color'] || measure.getAttribute('bgcolor') || '');
       var rect = 'width:' + width + 'px;';
       var textbox = 'inset="0,0,0,0"';
@@ -2675,7 +2858,10 @@
         if (color) target.setAttribute('bgcolor', color);
       }
     }
-    var phone = positionCss(root);
+    var phone = positionCss(root, positionedHeights);
+    Array.prototype.forEach.call(root.querySelectorAll('[data-nl-fluid-height]'), function (el) {
+      el.removeAttribute('data-nl-fluid-height');
+    });
     removeEmptyButtonShells(root);
     fixSpacerCells(root);
     outlookButtons(root);
@@ -2699,7 +2885,7 @@
   // first gap carries the height as padding too, so the section keeps the
   // picture's proportions. Text keeps its size. A fixed-width email keeps its
   // desktop layout and gets none of this; Outlook never reads media queries.
-  function positionCss(root) {
+  function positionCss(root, positionedHeights) {
     if (root.querySelector('table.nl-fixed-600')) return '';
     var rules = [];
     var count = 0;
@@ -2711,6 +2897,11 @@
       if (content.length !== 1 || !gaps.length) return;
       var total = Math.min(EMAIL_WIDTH, elementWidth(table));
       var height = boxHeight(table);
+      var fluidHeight = false;
+      if (!height && positionedHeights && table.hasAttribute('data-nl-fluid-height')) {
+        height = parseInt(table.getAttribute('data-nl-fluid-height'), 10) || 0;
+        fluidHeight = true;
+      }
       if (!height || !total) return;
       var widths = gaps.map(function (gap) {
         var style = styleMap(gap.getAttribute('style'));
@@ -2733,7 +2924,7 @@
       gaps.forEach(function (gap, i) {
         var name = key + '-g' + (i + 1);
         addOwnClass(gap, name);
-        rules.push('td.' + name + '{width:' + pct(widths[i]) + ' !important;' + (i === 0 ? 'height:auto !important;padding-top:' + pct(height) + ' !important;' : '') + '}');
+        rules.push('td.' + name + '{width:' + pct(widths[i]) + ' !important;' + (i === 0 ? 'height:auto !important;' + (fluidHeight ? '' : 'padding-top:' + pct(height) + ' !important;') : '') + '}');
       });
       var cell = content[0];
       var top = 0;
@@ -3312,6 +3503,10 @@
     button.addEventListener('click', function () {
       // The dialog shows a snapshot, but the email may have changed since it opened.
       if (blockedByExampleLinks(editor, preset.title === 'Copy body' ? 'Copy body' : 'Copy HTML', html)) return;
+      var currentNested = editorNestedBackgrounds(editor);
+      var shown = root.querySelector('.nl-nested-bg-warn');
+      if (shown) shown.remove();
+      if (currentNested.length) root.insertBefore(nestedBackgroundNotice(editor, currentNested), area);
       area.focus();
       area.select();
       copyText(html).then(function (ok) {
@@ -3321,6 +3516,8 @@
     row.appendChild(button);
     row.appendChild(status);
     root.appendChild(help);
+    var nested = editorNestedBackgrounds(editor);
+    if (nested.length) root.appendChild(nestedBackgroundNotice(editor, nested));
     root.appendChild(area);
     root.appendChild(row);
     editor.Modal.open({ title: preset.title || 'Copy HTML', content: root });
@@ -3332,13 +3529,16 @@
   function copyBody(editor, button) {
     var html = exportBody(editor);
     if (blockedByExampleLinks(editor, 'Copy body', html)) return;
+    var nested = editorNestedBackgrounds(editor);
     var original = button ? button.textContent : '';
     copyText(html).then(function (ok) {
       if (ok && button) {
         button.textContent = 'Copied';
         setTimeout(function () { button.textContent = original; }, 1400);
+        warnNestedBackgrounds(nested);
         return;
       }
+      if (ok && !button) warnNestedBackgrounds(nested);
       openCopy(editor, {
         html: html,
         title: 'Copy body',
@@ -3749,6 +3949,10 @@
     importHtml: importHtml,
     exportHtml: exportHtml,
     exportBody: exportBody,
-    outlookPreviewHtml: outlookPreviewHtml
+    outlookPreviewHtml: outlookPreviewHtml,
+    nestedBackgrounds: nestedBackgrounds,
+    nestedBackgroundMessage: nestedBackgroundMessage,
+    nestedBackgroundFix: NESTED_BACKGROUND_FIX,
+    warnNestedBackgrounds: warnNestedBackgrounds
   };
 })();

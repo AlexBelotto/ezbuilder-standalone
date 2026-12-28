@@ -15,7 +15,7 @@
     if (lastToast.node && lastToast.node.isConnected && lastToast.text === text && now - lastToast.at < 2500) {
       lastToast.at = now;
       clearTimeout(lastToast.node._timer);
-      lastToast.node._timer = setTimeout(close.bind(null, lastToast.node), 2600);
+      lastToast.node._timer = setTimeout(close.bind(null, lastToast.node), kind === 'error' || kind === 'warn' ? 6000 : 2600);
       return;
     }
     var node = document.createElement('div');
@@ -25,7 +25,7 @@
     toastBox.appendChild(node);
     while (toastBox.children.length > 3) toastBox.removeChild(toastBox.firstChild);
     requestAnimationFrame(function () { node.classList.add('is-in'); });
-    node._timer = setTimeout(close.bind(null, node), kind === 'error' ? 6000 : 2600);
+    node._timer = setTimeout(close.bind(null, node), kind === 'error' || kind === 'warn' ? 6000 : 2600);
     node.addEventListener('click', function () { close(node); });
     lastToast = { text: text, at: now, node: node };
     function close(el) {
@@ -395,6 +395,11 @@
         }
         if (/^(click here|here|aquí|aqui|haz clic aquí|read more|más|mas|leer más)$/i.test(text)) add('info', name + ' does not say where it goes. Descriptive link text helps screen readers.', a);
       });
+      if (window.NewsletterHtmlIO && window.NewsletterHtmlIO.nestedBackgrounds) {
+        window.NewsletterHtmlIO.nestedBackgrounds(body).forEach(function (item) {
+          add('warn', window.NewsletterHtmlIO.nestedBackgroundMessage(item), item.el, window.NewsletterHtmlIO.nestedBackgroundFix);
+        });
+      }
       if (!unsub && body.textContent.trim()) add('warn', 'No unsubscribe link found. Most senders must include one (unless your platform adds it).', null);
       var lowPairs = {};
       var walker = d.createTreeWalker(body, NodeFilter.SHOW_ELEMENT, null);
@@ -596,6 +601,55 @@
     }
     hookCanvas();
     app.frame().addEventListener('load', hookCanvas);
+
+    // Warn once when setting, dropping or moving a background creates a nested picture.
+    (function () {
+      var io = window.NewsletterHtmlIO;
+      if (!io || !io.nestedBackgrounds) return;
+      var timer = 0;
+      var observer = null;
+      var observed = null;
+      function key(item) {
+        function name(el) {
+          if (el.id) return el.id;
+          var path = [];
+          while (el && el.parentElement) {
+            path.unshift(Array.prototype.indexOf.call(el.parentElement.children, el));
+            el = el.parentElement;
+          }
+          return path.join('.');
+        }
+        return name(item.el) + '>' + name(item.ancestor);
+      }
+      function current() {
+        var d = canvasDoc();
+        return d && d.body ? io.nestedBackgrounds(d.body) : [];
+      }
+      var previous = current().map(key);
+      function inspect() {
+        timer = 0;
+        hook();
+        var items = current();
+        var keys = items.map(key);
+        var added = items.filter(function (item, i) { return previous.indexOf(keys[i]) === -1; });
+        previous = keys;
+        if (added.length) io.warnNestedBackgrounds(added);
+      }
+      function schedule() {
+        if (!timer) timer = setTimeout(inspect, 350);
+      }
+      function hook() {
+        var d = canvasDoc();
+        if (!d || !d.body || d === observed || !window.MutationObserver) return;
+        if (observer) observer.disconnect();
+        observed = d;
+        observer = new MutationObserver(schedule);
+        observer.observe(d.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'background'] });
+      }
+      hook();
+      app.frame().addEventListener('load', function () { hook(); schedule(); });
+      editor.on('update', schedule);
+    })();
 
     window.EzStudio = { openPalette: openPalette, openCheck: openCheck, runCheck: runCheck, openKeys: openKeys, hideAll: hideAll };
   });
