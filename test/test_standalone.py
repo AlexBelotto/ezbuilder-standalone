@@ -2103,6 +2103,278 @@ def t_example_links(b, url):
   check('example.com: no console or page errors', not a.errors, a.errors)
   a.ctx.close()
 
+def t_background_improvements(b, url):
+  ctx = b.new_context(viewport={'width': 1440, 'height': 900}, permissions=['clipboard-read', 'clipboard-write'])
+  ctx.route(re.compile(r'^https?://(?!127\.0\.0\.1).*'), lambda route: route.abort())
+  a = App(b, url, ctx=ctx)
+  PIC = 'https://cdn.test/outer.png'
+  PIC2 = 'https://cdn.test/inner.png'
+
+  def section(name, content, pic=PIC, height=None, on='cell'):
+    h = (' height="%d"' % height) if height else ''
+    hs = ('height:%dpx;' % height) if height else ''
+    bg = (' background="%s"' % pic) if pic else ''
+    bs = ("background-image:url('%s');background-size:cover;" % pic) if pic else ''
+    return ('<table data-nl="section" data-ez="section" width="100%%" id="%s"%s style="width:100%%;%s"><tbody><tr>'
+            '<td data-ez="cell" id="%s-cell" valign="top"%s style="padding:0;vertical-align:top;%s">%s</td>'
+            '</tr></tbody></table>') % (
+              name, h + (bg if on == 'table' else ''), hs + (bs if on == 'table' else ''),
+              name, bg if on == 'cell' else '', bs if on == 'cell' else '', content)
+
+  def static_banner(name, content, pic=PIC):
+    return ('<table data-nl="section" data-ez="section" width="100%" id="' + name + '" style="width:100%;border-collapse:collapse;"><tr>'
+            '<td data-ez="cell" id="' + name + '-cell" valign="top" height="284" background="' + pic + '" '
+            'style="padding:0;vertical-align:top;height:284px;background-image:url(' + pic + ');">' + content + '</td></tr></table>')
+
+  def text(t): return '<div data-ez="text" id="copy" style="font-size:20px;line-height:28px;">%s</div>' % t
+  def body(): return a.ev("()=>NewsletterHtmlIO.exportBody(editor)")
+  def detected():
+    return a.ev("()=>NewsletterHtmlIO.nestedBackgrounds(EzApp.frame().contentDocument.body).map(x=>[x.el.id,x.ancestor.id])")
+  def issues():
+    return a.ev("()=>EzStudio.runCheck().issues.filter(i=>i.text.indexOf('nested background images')!==-1).map(i=>({level:i.level,text:i.text,fix:i.fix}))")
+  def warnings():
+    return [t for t in toasts(a) if 'nested background images' in t]
+  def close():
+    if not a.ev("()=>document.getElementById('ez-modal').hidden"): a.pg.click('#ez-modal-x'); a.wait(100)
+  def info(h, name='outer'):
+    return a.ev("""([h,name])=>{
+      const d=new DOMParser().parseFromString(h,'text/html');
+      const s=d.getElementById(name), c=d.getElementById(name+'-cell');
+      const heights=e=>e?{attr:e.getAttribute('height'),css:e.style.height,min:e.style.minHeight}:null;
+      const scope=s||d.body;
+      const locked=[scope,...scope.querySelectorAll('*')].filter(e=>e.hasAttribute('height')||(e.style&&e.style.height)).map(e=>e.tagName+'#'+e.id+':'+(e.getAttribute('height')||'')+':'+(e.style?e.style.height:''));
+      const rects=[...h.matchAll(/<v:rect\\b[^>]*>/g)].map(m=>m[0]);
+      const boxes=[...h.matchAll(/<v:textbox\\b[^>]*>/g)].map(m=>m[0]);
+      return {section:heights(s),cell:heights(c),locked:locked,rects:rects,boxes:boxes};
+    }""", [h, name])
+  def flexible(i):
+    return (not i['locked'] and len(i['rects']) == 1 and 'width:600px' in i['rects'][0] and
+            'height' not in i['rects'][0] and len(i['boxes']) == 1 and
+            'mso-fit-shape-to-text:true' in i['boxes'][0] and 'inset="0,0,0,0"' in i['boxes'][0])
+
+  # ---- Nested background images: detection and non-blocking warnings ----
+  inner = section('inner', text('Buy now'), PIC2)
+  a.build(section('outer', '<div data-ez="text">Hello</div>' + inner)); a.wait(500)
+  check('nested backgrounds: detects a picture inside another picture', detected() == [['inner-cell', 'outer-cell']], detected())
+  w = warnings()
+  check('nested backgrounds: loading or adding one shows a warning toast', len(w) == 1 and 'Outlook Desktop' in w[0] and 'separate sibling section' in w[0], w)
+  iss = issues()
+  check('nested backgrounds: Email check lists a non-blocking warning', len(iss) == 1 and iss[0]['level'] == 'warn' and 'inner' in iss[0]['text'] and 'outer' in iss[0]['text'] and 'separate sibling section' in iss[0]['fix'], iss)
+  a.ev("()=>EzStudio.openCheck()"); a.wait(100)
+  row = a.pg.locator('#ez-checksheet .ez-issue', has_text='nested background images')
+  check('nested backgrounds: Email check panel shows the warning', row.count() == 1)
+  if row.count():
+    row.click(); a.wait(100)
+    check('nested backgrounds: clicking the Email check warning selects the inner block', a.fev("()=>{const s=document.querySelector('.ez-selected');return !!s && (s.id==='inner-cell'||s.id==='inner'||!!s.closest('#inner'))}"))
+  a.ev("()=>EzStudio.hideAll()")
+
+  clear_toasts(a)
+  a.fev("()=>{document.querySelector('#inner [data-ez=text]').textContent='Changed text';}")
+  a.ev("()=>EzApp._.changed()"); a.wait(500)
+  check('nested backgrounds: unrelated edits do not repeat the warning', not warnings(), warnings())
+
+  a.pg.click('#nl-copy'); a.wait(200)
+  notice = a.ev("()=>{const n=document.querySelector('#ez-modal .nl-nested-bg-warn');return n?{text:n.textContent,role:n.getAttribute('role'),visible:!!n.offsetParent}:null}")
+  check('nested backgrounds: Copy HTML dialog shows the warning', bool(notice) and notice['visible'] and 'Outlook Desktop does not support nested background images' in notice['text'] and 'separate sibling section' in notice['text'] and 'inner is inside outer' in notice['text'], notice)
+  a.pg.screenshot(path=os.path.join(SHOTS, 'nested_background_warning.png'))
+  a.pg.locator('#ez-modal-body button', has_text='Copy HTML').click(); a.wait(200)
+  copied = a.ev("()=>navigator.clipboard.readText()")
+  check('nested backgrounds: the warning does not block Copy HTML', 'id="inner"' in copied and 'nl-nested-bg-warn' not in copied, copied[:200])
+  a.pg.locator('#ez-modal .nl-nested-bg-warn button').click(); a.wait(150)
+  check('nested backgrounds: clicking the dialog warning selects the inner block', a.ev("()=>document.getElementById('ez-modal').hidden") and a.fev("()=>{const s=document.querySelector('.ez-selected');return !!s && (s.id==='inner-cell'||s.id==='inner'||!!s.closest('#inner'))}"))
+  close()
+
+  clear_toasts(a)
+  a.ev("()=>navigator.clipboard.writeText('sentinel')")
+  a.pg.click('#nl-copy-body'); a.wait(300)
+  copied = a.ev("()=>navigator.clipboard.readText()")
+  check('nested backgrounds: Copy body copies and shows a warning toast', 'id="inner"' in copied and len(warnings()) == 1, (copied[:150], warnings()))
+
+  a.pg.click('#nl-theme'); a.wait(150)
+  a.pg.click('#nl-copy'); a.wait(200)
+  dark = a.ev("()=>{const n=document.querySelector('#ez-modal .nl-nested-bg-warn');return n?getComputedStyle(n).backgroundColor:null}")
+  check('nested backgrounds: warning follows dark mode', dark == 'rgb(61, 48, 32)', dark)
+  close()
+  a.pg.click('#nl-theme'); a.wait(150)
+
+  # Different carriers: tables, divs, shorthand CSS and legacy background attributes.
+  variants = [
+    ('table backgrounds', section('outer', section('inner', text('Inner'), PIC2, on='table'), PIC, on='table')),
+    ('div backgrounds', '<div id="outer" style="background:url(\'%s\') center/cover"><div id="middle"><div id="inner" style="background-image:url(\'%s\')">Inner</div></div></div>' % (PIC, PIC2)),
+    ('legacy background attributes', '<table id="outer"><tr><td id="outer-cell" background="%s"><table id="inner"><tr><td id="inner-cell" background="%s">Inner</td></tr></table></td></tr></table>' % (PIC, PIC2)),
+  ]
+  for label, html in variants:
+    a.build(html)
+    check('nested backgrounds: detects ' + label, len(detected()) == 1 and len(issues()) == 1, detected())
+
+  negatives = [
+    ('sibling sections', section('outer', text('One')) + section('inner', '<div data-ez="text">Two</div>', PIC2)),
+    ('outer color only', section('outer', inner, None)),
+    ('inner color only', section('outer', section('inner', text('Inner'), None))),
+    ('same picture repeated on a table and its own cell', '<table data-nl="section" id="outer" background="%s"><tr><td id="outer-cell" background="%s">One</td></tr></table>' % (PIC, PIC)),
+    ('gradient is not a picture', '<div id="outer" style="background-image:linear-gradient(#fff,#eee)">' + inner + '</div>'),
+  ]
+  for label, html in negatives:
+    a.build(html); a.wait(450)
+    a.pg.click('#nl-copy'); a.wait(100)
+    shown = a.ev("()=>!!document.querySelector('#ez-modal .nl-nested-bg-warn')")
+    close()
+    check('nested backgrounds: no warning for ' + label, not detected() and not issues() and not shown, (detected(), issues(), shown))
+
+  # Setting a background through Settings warns immediately.
+  a.build(section('outer', section('inner', text('Inner'), None))); a.wait(500)
+  clear_toasts(a)
+  sel_q(a, '#inner'); a.tab('edit'); a.set_field('edit', 'bg-image', PIC2); a.wait(600)
+  check('nested backgrounds: setting a background in Settings shows the warning', len(detected()) == 1 and len(warnings()) == 1, (detected(), warnings()))
+  a.set_field('edit', 'bg-image', ''); a.wait(600)
+  check('nested backgrounds: removing the inner background clears the warning', not detected() and not issues(), detected())
+
+  # Setting the outer background after the inner one also warns.
+  a.build(section('outer', section('inner', text('Inner'), PIC2), None)); a.wait(500)
+  clear_toasts(a)
+  sel_q(a, '#outer'); a.tab('edit'); a.set_field('edit', 'bg-image', PIC); a.wait(600)
+  check('nested backgrounds: setting the outer background later also warns', len(detected()) == 1 and len(warnings()) == 1, (detected(), warnings()))
+
+  # Dropping a block that has a background into a background section.
+  a.build(section('outer', '<div data-ez="text" data-probe="drop" style="padding:40px">Drop here</div>')); a.wait(500)
+  a.fev("()=>{document.querySelector('[data-ez=text]').setAttribute('data-probe','drop');}")
+  clear_toasts(a)
+  a.drag_block('email-hero', 'drop', 0.5, 0.5); a.wait(700)
+  dropped = detected()
+  check('nested backgrounds: dropping a hero into a background section warns', len(dropped) == 1 and len(warnings()) == 1, (dropped, warnings(), a.body()[:800]))
+
+  # ---- Dynamic personalization: export follows the real content height ----
+  long_text = 'Welcome back to our store, we are very happy to see you here today and hope you enjoy everything we prepared for you. '
+  tokens = [
+    '%%=ProperCase(IIF(Empty(FIRST_NAME),"amigo",FIRST_NAME))=%%',
+    '%%FIRST_NAME%%',
+    '%%[ IF @vip == 1 THEN ]%% VIP %%[ ENDIF ]%%',
+    '{{first_name}}',
+    '*|FNAME|*',
+  ]
+  for token in tokens:
+    a.build(section('outer', text(long_text + token)))
+    full = a.export(); part = body()
+    check('dynamic background: %s exports without fixed heights' % token, flexible(info(full)) and flexible(info(part)), (info(full), info(part)))
+
+  a.build(section('outer', text(long_text + '%%FIRST_NAME%%'), on='table'))
+  check('dynamic background: a picture on the section table is flexible too', flexible(info(body())), info(body()))
+
+  multi = ('<table data-nl="section" data-ez="section" width="100%%" id="outer" background="%s"><tr>'
+           '<td data-ez="cell" id="outer-cell">%s</td><td data-ez="cell" id="second">Second</td></tr></table>') % (PIC, text('Hello %%FIRST_NAME%%'))
+  a.build(multi)
+  check('dynamic background: a multi-column section is flexible too', flexible(info(body())), info(body()))
+  a.build(section('wrapper', multi, None))
+  i = info(body())
+  check('dynamic background: a multi-column section inside another section is flexible', not i['locked'] and len(i['rects']) == 1 and 'height' not in i['rects'][0] and 'mso-fit-shape-to-text:true' in ''.join(i['boxes']), i)
+
+  a.build(section('outer', text('Hello <b>%%FIRST_</b><b>NAME%%</b>')))
+  check('dynamic background: a token split across formatting is detected', flexible(info(body())), info(body()))
+
+  # Fixed 600px export
+  a.build(section('outer', text('Hello %%FIRST_NAME%%')))
+  a.ev("()=>EzApp._.fixedWidth(true)")
+  i = info(a.export())
+  check('dynamic background: Fixed 600px export is flexible too', flexible(i), i)
+  a.ev("()=>EzApp._.fixedWidth(false)")
+
+  # The rendered email shrinks when the personalized text is shorter.
+  a.build(section('outer', text(long_text * 2 + '%%FIRST_NAME%%')))
+  h = a.export()
+  pg = ctx.new_page()
+  def rendered(html, width):
+    pg.set_viewport_size({'width': width, 'height': 800})
+    pg.set_content(html); pg.wait_for_timeout(100)
+    return pg.evaluate("""()=>{const s=document.getElementById('outer').getBoundingClientRect();const c=document.getElementById('copy').getBoundingClientRect();return {section:Math.round(s.height),copy:Math.round(c.height)}}""")
+  for width in (600, 375):
+    before = rendered(h, width)
+    after = rendered(h.replace(long_text * 2 + '%%FIRST_NAME%%', 'Juan'), width)
+    check('dynamic background: rendered email shrinks for the real text at %dpx' % width,
+          after['section'] < before['section'] and abs(after['section'] - after['copy']) <= 6, (before, after))
+  pg.close()
+
+  # An email exported by the previous version still carries the old height.
+  legacy = section('outer',
+    '<!--[if gte mso 9]><table role="presentation" align="center" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;"><tr><td width="600" style="width:600px;">'
+    '<v:rect xmlns:v="urn:schemas-microsoft-com:vml" fill="true" stroke="false" style="width:600px;height:732px;"><v:fill type="frame" src="%s" /><v:textbox inset="0,0,0,0"><![endif]-->'
+    '<div style="margin:0;"><table role="presentation" width="600" height="732" cellpadding="0" cellspacing="0" border="0" style="width:600px;height:732px;border-collapse:collapse;"><tr><td height="732" valign="top" style="height:732px;vertical-align:top;">%s</td></tr></table></div>'
+    '<!--[if gte mso 9]></v:textbox></v:rect></td></tr></table><![endif]-->' % (PIC, text('Hello %%FIRST_NAME%%')), height=150)
+  legacy = legacy.replace('id="outer-cell"', 'id="outer-cell" height="732"')
+  a.build(legacy)
+  h = body()
+  check('dynamic background: re-exporting an older email removes its old fixed heights', flexible(info(h)) and '732' not in h, info(h))
+
+  a.build(h)
+  again = body()
+  check('dynamic background: pasting and exporting again is stable', again == h, (h[:300], again[:300]))
+
+  # Spacers, images and a nested static banner keep their own dimensions.
+  spacer = '<table data-ez="spacer" id="gap" role="presentation" width="100%"><tr height="24"><td height="24" style="height:24px;line-height:24px;font-size:24px;">&nbsp;</td></tr></table>'
+  image = '<img id="pic" src="https://cdn.test/a.png" alt="A" width="100" height="80" style="width:100px;height:80px;">'
+  banner = section('inner', spacer.replace('id="gap"', 'id="inner-gap"') + '<div data-ez="text">Static banner</div>', PIC2, height=284)
+  a.build(section('outer', spacer + text('Hello %%FIRST_NAME%%') + image + banner, height=150))
+  h = body()
+  kept = a.ev("""h=>{const d=new DOMParser().parseFromString(h,'text/html');const g=id=>d.getElementById(id);
+    return {outer:g('outer').getAttribute('height'),cell:g('outer-cell').getAttribute('height'),
+      gap:g('gap').querySelector('td').getAttribute('height'),img:g('pic').getAttribute('height'),
+      inner:g('inner').getAttribute('height')}}""", h)
+  check('dynamic background: spacers, images and nested static banners keep their heights',
+        kept == {'outer': None, 'cell': None, 'gap': '24', 'img': '80', 'inner': '284'}, kept)
+
+  # Default hero block with personalized text.
+  a.clear(); a.palette_click('email-hero')
+  a.fev("()=>{document.querySelector('h1').textContent='Hello %%FIRST_NAME%%';}")
+  h = body()
+  hero = a.ev("""h=>{const d=new DOMParser().parseFromString(h,'text/html');
+    return {fixed:[...d.querySelectorAll('[height]')].map(e=>e.getAttribute('height')),
+      rects:[...h.matchAll(/<v:rect\\b[^>]*>/g)].map(m=>m[0])}}""", h)
+  check('dynamic background: the Hero block loses its container heights but keeps spacer rows',
+        '320' not in hero['fixed'] and '264' not in hero['fixed'] and '28' in hero['fixed'] and
+        len(hero['rects']) == 1 and 'height' not in hero['rects'][0], hero)
+
+  # Content over a picture keeps horizontal phone scaling without a fixed vertical size.
+  a.clear(); a.palette_click('email-hero-over')
+  a.fev("()=>{document.querySelector('h2').textContent='Hello %%FIRST_NAME%%';}")
+  h = a.export()
+  check('dynamic background: Content over picture keeps phone widths without adding a fixed height',
+        'nl-pos1-g1' in h and 'mso-fit-shape-to-text:true' in h and
+        not re.search(r'<v:rect[^>]*height:', h) and
+        not re.search(r'\.nl-pos1-g1\s*\{[^}]*padding-top', h), h[:500])
+
+  # ---- Static backgrounds: previous fixed-height behavior ----
+  static_button = '<table data-ez="button" role="presentation" align="center"><tr><td bgcolor="#000000"><a href="https://nestle.com/?id=%%consumer_id%%" style="color:#ffffff">COMPRAR</a></td></tr></table>'
+  for label, content in [
+    ('plain text', text('Static banner')),
+    ('a personalized link only', text('Static banner') + static_button),
+    ('percent signs', text('50% off today, 20% off tomorrow')),
+  ]:
+    a.build(static_banner('outer', spacer + content))
+    for kind, h in (('Copy HTML', a.export()), ('Copy body', body())):
+      i = info(h)
+      ok = (i['cell']['attr'] == '284' and len(i['rects']) == 1 and 'width:600px;height:284px' in i['rects'][0] and
+            i['boxes'] == ['<v:textbox inset="0,0,0,0">'] and
+            re.search(r'<table role="presentation" width="600" height="284"', h) is not None)
+      check('static background: %s %s 600 x 284 in %s' % (label, 'keep' if label == 'percent signs' else 'keeps', kind), ok, i)
+
+  a.build(section('outer', text('Static<br>two lines')))
+  i = info(body())
+  measured = int(i['cell']['attr'] or 0)
+  check('static background: measured editor height is still exported',
+        measured > 0 and len(i['rects']) == 1 and ('height:%dpx' % measured) in i['rects'][0] and
+        i['boxes'] == ['<v:textbox inset="0,0,0,0">'], i)
+
+  a.build(section('outer', text('Hello %%FIRST_NAME%%')) + static_banner('inner', spacer + text('Static').replace('id="copy"', 'id="static-copy"'), PIC2))
+  h = body()
+  first = info(h, 'outer'); second = info(h, 'inner')
+  check('static background: a static sibling stays fixed beside a dynamic section',
+        not first['locked'] and second['cell']['attr'] == '284' and len(second['rects']) == 2 and
+        'height' not in second['rects'][0] and 'height:284px' in second['rects'][1], (first, second))
+
+  a.build(body())
+  check('static background: round trip keeps the static height', info(body(), 'inner')['cell']['attr'] == '284', info(body(), 'inner'))
+  check('background improvements: no console or page errors', not a.errors, a.errors)
+  a.ctx.close()
+
 def main():
   with sync_playwright() as p:
     b = p.chromium.launch()
@@ -2147,6 +2419,8 @@ def main():
     except Exception as e: check('t_button_spacing ran without a test crash', False, repr(e)[:800])
     try: t_example_links(b, url)
     except Exception as e: check('t_example_links ran without a test crash', False, repr(e)[:800])
+    try: t_background_improvements(b, url)
+    except Exception as e: check('t_background_improvements ran without a test crash', False, repr(e)[:800])
     srv.shutdown(); b.close()
   print('\n%d/%d checks passed' % (sum(R), len(R)))
   if FAILS: print('FAILED:\n  ' + '\n  '.join(FAILS))
